@@ -2,7 +2,7 @@
 
 - Status: Draft
 - Owner: @rarugitu
-- Milestone: M1–M2
+- Milestone: M1–M3
 - Last updated: 2026-12-13
 
 ## Summary
@@ -33,6 +33,8 @@ and the size budget on every PR.
 | BLD-2 | P0 | Required tools are documented in `README.md`, with install commands for Homebrew (`llvm lld qemu`) and Debian/Ubuntu (`clang lld qemu-system-arm`). |
 | BLD-3 | P0 | Builds with `-Werror` and produce no warnings on both toolchains. |
 | BLD-4 | P1 | Builds are reproducible: no timestamps in the image. The version string comes from `git describe --always --dirty`. |
+| BLD-5 | P0 | (M3) The user program is linked separately first (a partial link of `user/` + `user/lib/`). The build fails if that link has undefined references, so user code can't call kernel functions (0005 USR-1). |
+| BLD-6 | P0 | The current milestone's budget lives in one place (`MILESTONE ?= M2` in the `Makefile`) and is used by `make size` and `make loc`. |
 
 ### Make targets
 
@@ -42,10 +44,10 @@ and the size budget on every PR.
 | `make run` | P0 | Boots in QEMU with `-nographic`, so the serial port is attached to the terminal (`Ctrl-A x` quits). |
 | `make gdb` | P1 | Starts QEMU with `-s -S` and prints the matching `gdb`/`lldb` command. |
 | `make test` | P0 | Runs the automated boot and shell tests (below). |
-| `make size` | P0 | Prints section sizes and the flat-binary size versus the budget. Fails if over budget. |
-| `make loc` | P1 | Counts C + asm lines (excluding `tests/`, `tools/`) and fails above 1,500. |
+| `make size` | P0 | Prints section sizes (kernel and user separately from M3) and the flat-binary size versus the milestone budget in 0000. Fails if over budget. |
+| `make loc` | P1 | Counts C + asm lines (excluding `tests/`, `tools/`) and fails above the milestone budget in 0000. |
 | `make clean` | P0 | Removes `build/`. |
-| `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi` arrives in M3. |
+| `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi4`/`rpi3` arrive in M4. |
 
 ### QEMU invocation (reference)
 
@@ -65,6 +67,8 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 | TST-5 | P0 | Tests end with `poweroff` and check that QEMU exited with status 0. A hang counts as a failure, not a timeout skip. |
 | TST-6 | P1 | When a test fails, the runner prints the full serial transcript. |
 | TST-7 | P2 | Also run the tests with `-M virt,virtualization=on` to cover the EL2→EL1 path and the `smc` PSCI conduit. |
+| TST-8 | P0 | (M3) **Isolation tests:** run every `fault KIND` (0005 SHU-4). Each must print `[user fault: …]` followed by a fresh prompt, and the session must continue (e.g. `echo ok` still works). Any kernel panic fails the test. |
+| TST-9 | P0 | (M3) **System-call tests:** a `TEST_SYSCALLS=1` build adds a hidden `sctest` shell command. It calls every system call with good, bad (kernel address, `ptr + len` overflow) and unknown arguments, and prints the results for the runner to check against expected values (`-EFAULT`, `-ENOSYS`). |
 
 ### CI (GitHub Actions)
 
@@ -79,7 +83,8 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 
 1. On a fresh macOS or Ubuntu machine with the documented packages installed, `make run` reaches the prompt.
 2. `make test` passes locally and in CI. Breaking any shell command turns the run red.
-3. Raising the image above 16 KiB (e.g. by adding a large `const` array) fails `make size` and CI.
+3. Raising the image above the current milestone's budget (e.g. by adding a large `const` array) fails `make size` and CI.
+4. (M3) Breaking isolation fails CI. For example, mapping the kernel block as EL0-accessible makes `fault kread` succeed, which turns `make test` red.
 
 ## Technical notes
 
@@ -95,3 +100,4 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 ## Changelog
 
 - 2026-12-13: Initial draft.
+- 2026-12-13: Added M3 isolation and system-call tests, per-milestone budgets and a user/kernel link-separation check.

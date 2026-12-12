@@ -10,8 +10,11 @@ system written from scratch in C and a little AArch64 assembly.
 | 0000 | [Vision & scope](0000-vision.md)                   | Draft  | —         |
 | 0001 | [Boot & serial console](0001-boot-and-console.md)  | Draft  | M1        |
 | 0002 | [Interactive shell](0002-shell.md)                 | Draft  | M2        |
-| 0003 | [Build, test & CI](0003-build-test-ci.md)          | Draft  | M1–M2     |
-| 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Draft  | M3        |
+| 0003 | [Build, test & CI](0003-build-test-ci.md)          | Draft  | M1–M3     |
+| 0005 | [Kernel/user isolation](0005-user-mode-isolation.md) | Draft | M3        |
+| 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Draft  | M4        |
+
+The table is ordered by milestone. IDs follow the order in which PRDs were written.
 
 Start with **0000**. It defines the goals, non-goals and constraints that every
 other PRD inherits.

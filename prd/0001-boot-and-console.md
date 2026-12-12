@@ -20,7 +20,8 @@ Everything else builds on this.
 
 ## Non-goals
 
-- Interrupts, timers, MMU, caches, SMP, device-tree parsing (see 0000).
+- Interrupts, timers, SMP, device-tree parsing (see 0000).
+- MMU, caches and user mode (see 0005, M3).
 
 ## Boot flow
 
@@ -95,7 +96,8 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
 
 ## Technical notes
 
-- **MMU off implies Device memory.** With the MMU disabled, EL1 data accesses are
+- **MMU off implies Device memory** (in M1–M2; 0005 turns the MMU on in M3, and the
+  boot path below still runs with it off). With the MMU disabled, EL1 data accesses are
   treated as Device-nGnRnE. As a result:
   - Unaligned accesses fault, so compile with **`-mstrict-align`**.
   - Exclusive loads/stores (`ldxr`/`stxr`) are unreliable. We are single-core, so we use no atomics.
