@@ -94,7 +94,7 @@ On AArch64 this is the equivalent of x86 "protected mode" with ring 0 and ring 3
 | ID | Pri | Requirement |
 |----|-----|-------------|
 | USR-1 | P0 | The shell from 0002 is built as a user program in `user/`, linked into `.user.*` sections. It doesn't link against any kernel symbols (enforced by the build). |
-| USR-2 | P0 | User programs get a minimal runtime in `user/lib/`: `_ustart` (stack, bss already prepared, call `main`, call `exit`), system-call wrappers, and `printf`/`string` helpers. These are built from the same `lib/` sources as the kernel's, compiled a second time. |
+| USR-2 | P0 | User programs get a minimal runtime: `user/start.S` (`_user_start`: call `main`, then `exit`; the stack and bss are already prepared by the kernel), `user/syscalls.S` (system-call wrappers), and the `printf`/`string` helpers from `lib/`, compiled a second time for user mode. |
 | USR-3 | P0 | The kernel enters the shell at EL0 with a 16 KiB user stack at the top of the user block. |
 | USR-4 | P0 | If the user program exits or faults, the kernel prints one line (`[user exited: N]` or `[user fault: EC=… FAR=… ELR=…]`), resets the user block (copies it again and zeroes `.bss`) and restarts the shell. |
 | USR-5 | P0 | A fault or exception while running at EL1 is still a kernel panic (EXC-3 from 0001). |
@@ -150,16 +150,21 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
   protection. Keep every user-memory access in one file (`kernel/uaccess.c`) so it's easy to audit.
 - **Cost:** 12 KiB of page tables (L1 + L2 + one L3 for the kernel block), in `.bss`, so not in the image.
   The code cost is about 4–6 KiB, mostly the duplicated `printf` and the trap/system-call glue.
-- **Source layout (proposed):**
+- **Source layout** (follows 0006; directories are one level deep):
   ```
-  arch/aarch64/mmu.c        table builder, enable sequence
-  arch/aarch64/usermode.S   enter_user (eret), trap save/restore
-  kernel/syscall.c          dispatch table
-  kernel/uaccess.c          user_range_ok, copy_{from,to}_user
-  kernel/user_loader.c      copy .user.* sections, cache maintenance, restart
-  user/crt0.S user/syscall.S user/shell.c user/cmds.c
-  linker.ld                 .user.* sections with VMA ≠ LMA
+  cpu/mmu.c             table builder, enable sequence
+  cpu/usermode.S        enter_user (eret), trap save/restore
+  kernel/syscall.c      dispatch table
+  kernel/uaccess.c      user_range_ok, copy_{from,to}_user
+  kernel/user_loader.c  copy .user.* sections, cache maintenance, restart
+  user/start.S user/syscalls.S user/shell.c user/commands.c
+  linker.ld             .user.* sections with VMA ≠ LMA
   ```
+- **Teaching focus:** this milestone has the most "aha" concepts (page tables, privilege
+  levels, the system-call round trip). `cpu/mmu.c` should contain an ASCII diagram of a
+  page-table walk for one real address. `docs/tour.md` gets a "life of a system call"
+  chapter that follows `write()` from `user/shell.c` through `svc`, the vector table and
+  `kernel/syscall.c`, then back via `eret` (0006 COM-7, EDU-2).
 
 ## Decisions
 
@@ -183,3 +188,4 @@ None at the moment.
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Decided D1–D4. MMU-6 and MMU-7 are promoted to P0, and a known-limitations section was added.
+- 2026-12-13: Paths now follow 0006, and teaching-focus notes were added.

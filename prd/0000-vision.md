@@ -17,7 +17,8 @@ runs as an unprivileged **user-space** program (EL0), separated from the kernel
 
 1. **Small binary:** the whole image (kernel and built-in user program) fits in **≤ 24 KiB** at M3.
 2. **Small codebase:** one person should be able to read all of it in one sitting
-   (**≤ 2,000 lines** of C + asm at M3, excluding tests and tooling).
+   (**≤ 2,000 code lines** of C + asm at M3, excluding tests and tooling). Comments
+   and blank lines don't count, so explanations are never cut to meet the budget.
 
 ## Why
 
@@ -32,8 +33,12 @@ runs as an unprivileged **user-space** program (EL0), separated from the kernel
 
 | User | Need |
 |------|------|
+| **Learners (primary)** | People who know basic C but have never written an OS or ARM assembly. They need code they can read from start to finish, with comments that explain the *why*. |
 | The author(s) | A hands-on systems-programming project they fully understand. |
-| Curious readers | A codebase they can read end-to-end to learn how an AArch64 OS boots. |
+
+**Grazie is an educational project.** Whenever "smaller" and "easier to
+understand" conflict, easier to understand wins. 0006 turns this into concrete rules
+for comments, style and directory layout.
 
 ## Goals
 
@@ -45,6 +50,7 @@ runs as an unprivileged **user-space** program (EL0), separated from the kernel
 | G4 | Make the build and an automated boot test reproducible with one command each. |
 | G5 | Boot the same kernel source on a Raspberry Pi with only a board-specific layer changed. |
 | G6 | Separate kernel space from user space: the shell runs at EL0, can't touch kernel memory, and reaches the kernel only through system calls. The kernel survives any user-program fault. |
+| G7 | Be easy to learn from: every file is gently commented, the directory tree is one level deep, and a reading order plus a guided tour lead from power-on to the prompt (0006). |
 
 ## Non-goals (for now)
 
@@ -97,7 +103,10 @@ The budgets are enforced by `make size` and `make loc` (0003). They may grow onl
 code, read-only data, initialized data and the built-in user program. `.bss`,
 stacks and page tables aren't stored in the file, so they don't count.
 
-| Milestone | Flat image | C + asm lines |
+**Code lines** are lines that are neither blank nor only a comment. Comments are
+free (0006).
+
+| Milestone | Flat image | C + asm code lines |
 |-----------|-----------|---------------|
 | M1 | ≤ 8 KiB | ≤ 1,000 |
 | M2 | ≤ 16 KiB | ≤ 1,500 |
@@ -124,6 +133,8 @@ stacks and page tables aren't stored in the file, so they don't count.
 ## Guiding principles
 
 1. **Readable over clever.** We save bytes by leaving features out, not by obfuscating code.
+   Every file is written for a curious beginner, with gentle comments that explain the
+   why, named constants, and a shallow, predictable layout (0006).
 2. **No hidden code.** No libc, no third-party runtime; every instruction that runs is ours (plus firmware on the Pi).
 3. **Board details live in one place.** Everything board-specific goes behind a small `board_*` interface.
 4. **Fail loudly.** Every unexpected kernel exception prints a diagnostic dump and halts.
@@ -147,3 +158,4 @@ None at the moment.
 - 2026-12-13: Initial draft.
 - 2026-12-13: Added M3 Isolation (0005, kernel/user split). The Raspberry Pi port moves to M4. Added per-milestone size budgets and a security-model section.
 - 2026-12-13: Decided D1–D4 (the name is Grazie, MIT license, Pi 4B, budget counts the whole image).
+- 2026-12-13: Grazie is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.

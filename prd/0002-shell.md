@@ -114,7 +114,9 @@ unknown command: frobnicate
   from it (returning to the prompt) is a possible P2 later.
 - **Size discipline:** the help strings are probably the largest single item in `.rodata`.
   Keep them short.
-- **Source layout:** `user/shell.c` (editor, parser, dispatch), `user/cmds.c` (commands).
+- **Source layout:** `user/shell.c` (editor, parser, dispatch), `user/commands.c` (commands). See 0006.
+- **Adding a command is the first exercise for learners,** so `commands.c` opens with a
+  comment that walks through adding one (write the function, add a table row, add a test case).
   In M2 these are linked into the kernel; in M3 they become the EL0 program.
 
 ## Decisions

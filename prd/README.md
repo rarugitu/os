@@ -8,6 +8,7 @@ system written from scratch in C and a little AArch64 assembly.
 | ID   | Title                                              | Status | Milestone |
 |------|----------------------------------------------------|--------|-----------|
 | 0000 | [Vision & scope](0000-vision.md)                   | Draft  | —         |
+| 0006 | [Code style, comments & layout](0006-code-style-and-layout.md) | Draft | all |
 | 0001 | [Boot & serial console](0001-boot-and-console.md)  | Draft  | M1        |
 | 0002 | [Interactive shell](0002-shell.md)                 | Draft  | M2        |
 | 0003 | [Build, test & CI](0003-build-test-ci.md)          | Draft  | M1–M3     |
@@ -17,7 +18,8 @@ system written from scratch in C and a little AArch64 assembly.
 The table is ordered by milestone. IDs follow the order in which PRDs were written.
 
 Start with **0000**. It defines the goals, non-goals and constraints that every
-other PRD inherits.
+other PRD inherits. Then read **0006**: Grazie is an educational project, and 0006 sets
+the rules for comments, code style and the (shallow) directory layout that every line of code follows.
 
 ## Conventions
 

@@ -15,7 +15,7 @@ board layer must also describe the Pi's memory map for the page tables. This tes
 ## Goals
 
 - Shell prompt on real hardware via GPIO 14/15 UART at 115200 baud.
-- No `#ifdef BOARD_…` outside `board/` and the linker script.
+- No `#ifdef BOARD_…` outside `board/`.
 - Iterate in QEMU's `raspi*` machine before using real hardware.
 
 ## Non-goals
@@ -39,12 +39,12 @@ The Pi 4B is ARMv8.0 (no PAN), which matches the assumptions in 0005.
 | ID | Pri | Requirement |
 |----|-----|-------------|
 | RPI-1 | P0 | `BOARD=rpi4` builds `kernel8.img`, a flat binary linked at `0x8_0000`. |
-| RPI-2 | P0 | `board/rpi4/` provides the UART base, the UART clock, the RAM layout and `board_mem_regions[]` (0005 MMU-1). No other source file changes. |
+| RPI-2 | P0 | `board/rpi4.h` and `board/rpi4.c` (0006 layout) provide the UART base, the UART clock, the RAM layout and `board_mem_regions[]` (0005 MMU-1). No other source file changes. |
 | RPI-2a | P0 | Memory map: the kernel block is `0x0000_0000–0x001F_FFFF` (EL1 only; it also covers the firmware's spin-table area below `0x8_0000`), the user block is `0x0020_0000–0x003F_FFFF`, and the peripheral window `0xFE00_0000–0xFF7F_FFFF` (24 MiB) is Device memory, EL1 only. |
 | RPI-3 | P0 | The UART clock is fixed at 48 MHz by `init_uart_clock=48000000` in `config.txt` (D2). The driver derives the 115200 baud divisors from the board constant `BOARD_UART_CLOCK` and configures GPIO 14/15 for ALT0. There is no mailbox driver. |
 | RPI-4 | P0 | The boot path handles entry at EL2 (BOOT-3 from 0001) and parks any core other than 0. |
 | RPI-5 | P0 | `make sdcard` creates `build/rpi4/boot/` with `kernel8.img`, a `config.txt` (`arm_64bit=1`, `enable_uart=1`, `dtoverlay=disable-bt`, `kernel=kernel8.img`, `init_uart_clock=48000000`) and the firmware files. |
-| RPI-5a | P0 | The firmware files (`start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb`, `overlays/disable-bt.dtbo`) are **downloaded** by `make sdcard` from a pinned release tag of the official `raspberrypi/firmware` repo. Each file's SHA-256 is checked against `board/rpi4/firmware.sha256`, and the build fails on a mismatch. Downloads are cached in `build/`. Firmware is never committed (D3). |
+| RPI-5a | P0 | The firmware files (`start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb`, `overlays/disable-bt.dtbo`) are **downloaded** by `make sdcard` from a pinned release tag of the official `raspberrypi/firmware` repo. The download is done by `tools/fetch_firmware.py`, which checks each file's SHA-256 against `board/rpi4-firmware.sha256` and fails the build on a mismatch. Downloads are cached in `build/`. Firmware is never committed (D3). The `config.txt` comes from the template `board/rpi4-config.txt`. |
 | RPI-6 | P1 | `reboot` uses the BCM watchdog (PM_RSTC/PM_WDOG). `poweroff` halts the CPU, since the Pi has no software power-off without PSCI firmware. |
 | RPI-7 | P1 | `make run BOARD=rpi4` boots the image in QEMU's `raspi4b` machine with the serial port on stdio. |
 | RPI-8 | P0 | The M4 size budget from 0000 still holds (≤ 24 KiB). |
@@ -54,7 +54,7 @@ The Pi 4B is ARMv8.0 (no PAN), which matches the assumptions in 0005.
 1. With an SD card prepared by `make sdcard`, a real Pi prints the banner and prompt in `picocom -b 115200` within 3 s of power-on.
 2. Every shell command from 0002 and 0005 works on hardware. `reboot` resets the board and the banner appears again.
 3. Every `fault KIND` (0005 SHU-4) restarts the shell on hardware without a kernel panic.
-4. `git diff` between the `qemu-virt` and `rpi` board support touches only `board/`, `linker*.ld` and `Makefile`.
+4. `git diff` between the `qemu-virt` and `rpi` board support touches only `board/` and the `Makefile`. The kernel load address reaches the single `linker.ld` via `--defsym` (0006 LAY-5).
 
 ## Technical notes
 
@@ -79,10 +79,11 @@ The Pi 4B is ARMv8.0 (no PAN), which matches the assumptions in 0005.
 ## Verification tasks (during M4)
 
 - [ ] V1: Is QEMU `raspi4b` good enough to run `make test BOARD=rpi4`? If yes, add it to CI. If not, hardware testing stays manual and RPI-7 is just a convenience.
-- [ ] V2: Pick the firmware release tag to pin, and record it with its hashes in `board/rpi4/firmware.sha256`.
+- [ ] V2: Pick the firmware release tag to pin, and record it with its hashes in `board/rpi4-firmware.sha256`.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Moved to M4, after Isolation. Added the memory map for the MMU and the isolation checks on hardware.
 - 2026-12-13: Decided D1–D3 (Pi 4B, fixed UART clock, firmware downloaded and checked). Removed the Pi 3 specifics.
+- 2026-12-13: Paths now follow the flat layout in 0006 (`board/rpi4.*`, one `linker.ld`).

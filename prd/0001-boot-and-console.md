@@ -108,17 +108,22 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
 - **QEMU's start state:** `-M virt` without `virtualization=on` starts the CPU at EL1
   with the MMU off. The EL2 path is still required for the Raspberry Pi (0004) and
   can be tested with `-M virt,virtualization=on`.
-- **Source layout (proposed):**
+- **Source layout** (follows 0006; directories are one level deep):
   ```
-  arch/aarch64/boot.S      entry, EL drop, stack, bss
-  arch/aarch64/vectors.S   exception vector table
-  arch/aarch64/exc.c       exception decoding and dump
-  board/qemu-virt/board.h  BOARD_UART_BASE, RAM layout
-  drivers/pl011.c
-  kernel/main.c            kmain
+  cpu/boot.S          entry, EL drop, stack, bss
+  cpu/vectors.S       exception vector table
+  cpu/exceptions.c    exception decoding and dump
+  cpu/cpu.h           named system-register bits and helpers
+  board/qemu-virt.h   BOARD_UART_BASE, RAM layout
+  drivers/uart.c      PL011 driver
+  kernel/main.c       kmain
+  kernel/panic.c
   lib/printf.c lib/string.c
   linker.ld
   ```
+- **Comments:** this milestone contains the hardest code for newcomers (assembly, system
+  registers, exception levels), so follow 0006 COM-1 to COM-9 strictly. `boot.S` should read
+  like a story, and `docs/tour.md` (0006 EDU-2) starts here.
 
 ## Decisions
 

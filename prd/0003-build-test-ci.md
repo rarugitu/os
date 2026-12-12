@@ -33,7 +33,7 @@ and the size budget on every PR.
 | BLD-2 | P0 | Required tools are documented in `README.md`, with install commands for Homebrew (`llvm lld qemu`) and Debian/Ubuntu (`clang lld qemu-system-arm`). |
 | BLD-3 | P0 | Builds with `-Werror` and produce no warnings on both toolchains. |
 | BLD-4 | P1 | Builds are reproducible: no timestamps in the image. The version string comes from `git describe --always --dirty`. |
-| BLD-5 | P0 | (M3) The user program is linked separately first (a partial link of `user/` + `user/lib/`). The build fails if that link has undefined references, so user code can't call kernel functions (0005 USR-1). |
+| BLD-5 | P0 | (M3) The user program is linked separately first (a partial link of `user/` + `lib/`). The build fails if that link has undefined references, so user code can't call kernel functions (0005 USR-1). |
 | BLD-6 | P0 | The current milestone's budget lives in one place (`MILESTONE ?= M2` in the `Makefile`) and is used by `make size` and `make loc`. |
 
 ### Make targets
@@ -45,7 +45,8 @@ and the size budget on every PR.
 | `make gdb` | P1 | Starts QEMU with `-s -S` and prints the matching `gdb`/`lldb` command. |
 | `make test` | P0 | Runs the automated boot and shell tests (below). |
 | `make size` | P0 | Prints section sizes (kernel and user separately from M3) and the flat-binary size versus the milestone budget in 0000. Fails if over budget. |
-| `make loc` | P1 | Counts C + asm lines (excluding `tests/`, `tools/`) and fails above the milestone budget in 0000. |
+| `make loc` | P0 | Counts **code lines** (not blank, not only a comment) of C + asm, excluding `tests/` and `tools/`, using `tools/count_lines.py`. Fails above the milestone budget in 0000, and prints the comment-to-code ratio for information (0006). |
+| `make lint` | P0 | Runs `tools/check_headers.py` (every file has a header comment; no magic numbers outside allowed places) and the directory-depth check (0006 LAY-1, COM-1, COM-4). |
 | `make clean` | P0 | Removes `build/`. |
 | `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi4` arrives in M4. |
 
@@ -74,7 +75,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 
 | ID | Pri | Requirement |
 |----|-----|-------------|
-| CI-1 | P0 | Runs on every push and pull request on `ubuntu-latest`: build → `make size` → `make loc` → `make test`. |
+| CI-1 | P0 | Runs on every push and pull request on `ubuntu-latest`: build → `make lint` → `make size` → `make loc` → `make test`. |
 | CI-2 | P1 | A matrix builds with both clang and GCC. |
 | CI-3 | P1 | Uploads `kernel.elf` and `kernel.bin` as artifacts and posts the size (and change since `main`) in the job summary. |
 | CI-4 | P0 | Total CI time is ≤ 2 min. |
@@ -109,3 +110,4 @@ None at the moment.
 - 2026-12-13: Initial draft.
 - 2026-12-13: Added M3 isolation and system-call tests, per-milestone budgets and a user/kernel link-separation check.
 - 2026-12-13: Decided D1–D2 (stdlib runner, distro QEMU). Added CI-5.
+- 2026-12-13: `make loc` now counts code lines only. Added `make lint` for the 0006 conventions.
