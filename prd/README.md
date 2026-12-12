@@ -1,0 +1,49 @@
+# Product Requirements Documents
+
+This directory holds the PRDs for **tiny-os** (working name), a minimal operating
+system written from scratch in C and a little AArch64 assembly.
+
+## Index
+
+| ID   | Title                                              | Status | Milestone |
+|------|----------------------------------------------------|--------|-----------|
+| 0000 | [Vision & scope](0000-vision.md)                   | Draft  | —         |
+| 0001 | [Boot & serial console](0001-boot-and-console.md)  | Draft  | M1        |
+| 0002 | [Interactive shell](0002-shell.md)                 | Draft  | M2        |
+| 0003 | [Build, test & CI](0003-build-test-ci.md)          | Draft  | M1–M2     |
+| 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Draft  | M3        |
+
+Start with **0000**. It defines the goals, non-goals and constraints that every
+other PRD inherits.
+
+## Conventions
+
+- **File names:** `NNNN-short-slug.md`. IDs are never reused.
+- **Status:** `Draft` → `In review` → `Accepted` → `Implemented`, or `Superseded by NNNN`.
+- **Requirement IDs:** each PRD gives its requirements a prefix (e.g. `BOOT-3`,
+  `SH-7`) so code, tests and commits can cite them.
+- **Priority:** `P0` = required for the milestone, `P1` = should have,
+  `P2` = nice to have / stretch.
+- **Changing an accepted PRD:** edit it in a PR and add a line to its *Changelog*.
+  If the direction changes substantially, write a new PRD and mark the old one
+  superseded.
+
+## Template
+
+```markdown
+# NNNN — Title
+
+- Status: Draft
+- Owner:
+- Milestone:
+- Last updated: YYYY-MM-DD
+
+## Summary
+## Goals
+## Non-goals
+## Requirements      (table: ID | Priority | Requirement)
+## Acceptance criteria
+## Technical notes
+## Risks & open questions
+## Changelog
+```

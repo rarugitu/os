@@ -1,0 +1,97 @@
+# 0003 — Build, test & CI
+
+- Status: Draft
+- Owner: @rarugitu
+- Milestone: M1–M2
+- Last updated: 2026-12-13
+
+## Summary
+
+One-command builds and runs on macOS and Linux, an automated headless test that
+boots the kernel in QEMU and drives the shell, and CI that enforces both the tests
+and the size budget on every PR.
+
+## Goals
+
+- Reproducible builds on macOS (Apple Silicon) and Linux (x86-64 and arm64).
+- `make test` gives a pass/fail verdict without a human at the terminal.
+- CI fails if the size budget or the line budget is exceeded.
+
+## Non-goals
+
+- Hardware-in-the-loop testing on a real Pi (manual, see 0004)
+- Unit-test frameworks for host-compiled C (could come later)
+- Package managers, Docker images or Nix (allowed later, not required)
+
+## Requirements
+
+### Toolchain
+
+| ID | Pri | Requirement |
+|----|-----|-------------|
+| BLD-1 | P0 | Default toolchain: `clang` with `--target=aarch64-none-elf` and `ld.lld`. `make CROSS=aarch64-none-elf-` switches to GCC/binutils. |
+| BLD-2 | P0 | Required tools are documented in `README.md`, with install commands for Homebrew (`llvm lld qemu`) and Debian/Ubuntu (`clang lld qemu-system-arm`). |
+| BLD-3 | P0 | Builds with `-Werror` and produce no warnings on both toolchains. |
+| BLD-4 | P1 | Builds are reproducible: no timestamps in the image. The version string comes from `git describe --always --dirty`. |
+
+### Make targets
+
+| Target | Pri | Behaviour |
+|--------|-----|-----------|
+| `make` / `make all` | P0 | Builds `build/<board>/kernel.elf` and `build/<board>/kernel.bin`. |
+| `make run` | P0 | Boots in QEMU with `-nographic`, so the serial port is attached to the terminal (`Ctrl-A x` quits). |
+| `make gdb` | P1 | Starts QEMU with `-s -S` and prints the matching `gdb`/`lldb` command. |
+| `make test` | P0 | Runs the automated boot and shell tests (below). |
+| `make size` | P0 | Prints section sizes and the flat-binary size versus the budget. Fails if over budget. |
+| `make loc` | P1 | Counts C + asm lines (excluding `tests/`, `tools/`) and fails above 1,500. |
+| `make clean` | P0 | Removes `build/`. |
+| `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi` arrives in M3. |
+
+### QEMU invocation (reference)
+
+```
+qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
+  -nographic -no-reboot -kernel build/qemu-virt/kernel.elf
+```
+
+### Automated tests
+
+| ID | Pri | Requirement |
+|----|-----|-------------|
+| TST-1 | P0 | The test runner is a single script (`tests/run.py`, Python 3, standard library only). It starts QEMU, writes to its stdin and reads its stdout, with a per-step timeout of 5 s and an overall timeout of 30 s. |
+| TST-2 | P0 | **Boot test:** the banner and the first prompt appear. |
+| TST-3 | P0 | **Shell tests:** each case is `(input, expected-output regex)`, stored as data in `tests/shell_cases.txt`. Covers every P0/P1 command and the line-editor behaviour from 0002. |
+| TST-4 | P0 | **Exception test:** a `PANIC_TEST=1` build prints the expected exception dump. |
+| TST-5 | P0 | Tests end with `poweroff` and check that QEMU exited with status 0. A hang counts as a failure, not a timeout skip. |
+| TST-6 | P1 | When a test fails, the runner prints the full serial transcript. |
+| TST-7 | P2 | Also run the tests with `-M virt,virtualization=on` to cover the EL2→EL1 path and the `smc` PSCI conduit. |
+
+### CI (GitHub Actions)
+
+| ID | Pri | Requirement |
+|----|-----|-------------|
+| CI-1 | P0 | Runs on every push and pull request on `ubuntu-latest`: build → `make size` → `make loc` → `make test`. |
+| CI-2 | P1 | A matrix builds with both clang and GCC. |
+| CI-3 | P1 | Uploads `kernel.elf` and `kernel.bin` as artifacts and posts the size (and change since `main`) in the job summary. |
+| CI-4 | P0 | Total CI time is ≤ 2 min. |
+
+## Acceptance criteria
+
+1. On a fresh macOS or Ubuntu machine with the documented packages installed, `make run` reaches the prompt.
+2. `make test` passes locally and in CI. Breaking any shell command turns the run red.
+3. Raising the image above 16 KiB (e.g. by adding a large `const` array) fails `make size` and CI.
+
+## Technical notes
+
+- QEMU `-nographic` connects the guest UART to stdio. Disable the monitor (`-monitor none`) or keep it multiplexed. The test runner must not send `Ctrl-A`.
+- QEMU may buffer output, so the runner reads without blocking and matches against the accumulated buffer, not line by line.
+- `-no-reboot` turns a guest reset into a QEMU exit, so `reboot` can be tested too.
+
+## Risks & open questions
+
+- [ ] Is `expect` or `pexpect` preferable to plain Python? (Proposed: plain stdlib, to avoid extra dependencies.)
+- [ ] Do we pin a QEMU version in CI? (Proposed: use the distro QEMU, and pin only if behaviour differs between versions.)
+
+## Changelog
+
+- 2026-12-13: Initial draft.
