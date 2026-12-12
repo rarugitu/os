@@ -1,0 +1,128 @@
+# Grazie
+
+**A tiny operating system for AArch64, written from scratch to be read and learned from.**
+
+Grazie is a minimal OS in freestanding C and a little ARM assembly. It boots on
+QEMU's `virt` machine (and later on a Raspberry Pi 4B), talks to you over a serial
+console, and runs a small interactive shell. Along the way it shows the core ideas
+of an operating system, from the first instruction after power-on to a protected
+user-mode program that makes system calls, in a codebase you can read in one sitting.
+
+> **Status:** design phase. The requirements are written (see [`prd/`](prd/)); the code
+> hasn't been started yet. Milestone M1 comes first.
+
+## Why Grazie?
+
+Most real kernels are too big to read, and most toy kernels skip the interesting
+parts. Grazie aims for the middle: **small enough to understand completely, real
+enough to teach how an OS works.**
+
+- **Educational first.** Every file opens with a gentle explanation of what it does
+  and why. Assembly is commented line by line, and every register bit gets a name.
+  When smaller and easier to understand conflict, easier wins.
+- **Tiny by design.** The whole image is at most 24 KiB, and the code is at most 2,000 lines
+  (comments are free and don't count). Size limits are checked automatically, so every
+  feature has to earn its place.
+- **No hidden code.** There's no libc, no bootloader framework and no third-party runtime. Every
+  instruction that runs is in this repository (plus the Pi's firmware on real hardware).
+- **Real concepts.** Exception levels, a vector table, an MMU with page tables,
+  kernel/user isolation and system calls: small, but done properly.
+
+## What it will look like
+
+```
+Grazie 1a2b3c4 (EL1, timer 62500000 Hz)
+MMU on
+Type 'help' for commands.
+> help
+help             list commands
+echo ARGS...     print arguments
+uptime           seconds since boot
+info             CPU and system info
+peek ADDR [N]    hexdump N bytes (default 64) at ADDR
+fault KIND       deliberately break the rules (to watch isolation work)
+reboot           reset the machine
+poweroff         power off the machine
+> fault kread
+[user fault: EC=0x24 FAR=0x40080000 ELR=0x40201234]
+>
+```
+
+In that last step the shell tries to read kernel memory. The hardware stops it, the kernel
+reports the fault and restarts the shell, and the system keeps running. That's kernel/user
+separation in one command.
+
+## The journey: milestones
+
+Each milestone is a self-contained step, tagged in git so you can check out any stage
+and compare it with the next.
+
+| Milestone | What you get | What you learn |
+|-----------|--------------|----------------|
+| **M1: Hello** | Boots on QEMU and prints a banner over serial. Every crash prints a readable dump. | How an ARM CPU starts, exception levels, the stack and `.bss`, a UART driver, exception vectors |
+| **M2: Shell** | An interactive shell with line editing and built-in commands | Polled I/O, parsing, a command table, reading system registers (timer, CPU ID) |
+| **M3: Isolation** | The MMU is on, and the shell runs as an unprivileged user program that talks to the kernel through system calls | Page tables, memory protection, EL0 vs EL1, `svc`/`eret`, checking user pointers |
+| **M4: Metal** | The same OS boots on a real Raspberry Pi 4B | Board abstraction, real hardware clocks and caches, SD-card boot |
+
+## Design at a glance
+
+| | |
+|---|---|
+| Architecture | AArch64 (ARMv8-A), single core |
+| Targets | QEMU `virt` (Cortex-A72), then Raspberry Pi 4B |
+| Language | C11 (freestanding) + GNU AArch64 assembly |
+| Toolchain | `clang` + `ld.lld` (GCC also supported) |
+| Console | PL011 UART, polled |
+| Memory | MMU off in M1–M2; identity-mapped with kernel/user protection from M3 |
+| Tests | Python script that boots QEMU headless and drives the shell, run in CI on every PR |
+
+Deliberately **not** included: multitasking, filesystems, networking, graphics, USB,
+multi-core. Each could be a future chapter.
+
+## Repository layout (planned)
+
+The folders are deliberately shallow (one level deep), so nothing is hard to find:
+
+```
+cpu/       code that talks directly to the CPU: boot, exceptions, MMU, user mode
+board/     everything that differs between QEMU and the Raspberry Pi
+drivers/   device drivers (the UART serial port)
+kernel/    the kernel's own logic: startup order, system calls, loading the shell
+lib/       small helpers shared by kernel and shell (printf, string functions)
+user/      the shell, which runs as a user program
+tests/     automated boot and shell tests
+tools/     helper scripts
+docs/      guided tour and diagrams
+prd/       product requirements: the design behind all of the above
+```
+
+Once code exists, this README will contain a **reading order**: a numbered path
+through the source from `cpu/boot.S` to `user/shell.c`.
+
+## Building and running (planned)
+
+```sh
+# macOS:          brew install llvm lld qemu
+# Debian/Ubuntu:  sudo apt install clang lld qemu-system-arm make python3
+
+make run      # build and boot in QEMU (quit with Ctrl-A x)
+make test     # boot headless and run the automated tests
+make size     # check the image against the size budget
+make gdb      # boot paused, ready for a debugger
+```
+
+## Design documents
+
+Everything above is specified in [`prd/`](prd/README.md):
+
+- [0000 — Vision & scope](prd/0000-vision.md): goals, non-goals, milestones, budgets
+- [0006 — Code style, comments & layout](prd/0006-code-style-and-layout.md): how the code is written for learners
+- [0001 — Boot & serial console](prd/0001-boot-and-console.md) (M1)
+- [0002 — Interactive shell](prd/0002-shell.md) (M2)
+- [0003 — Build, test & CI](prd/0003-build-test-ci.md) (M1–M3)
+- [0005 — Kernel/user isolation](prd/0005-user-mode-isolation.md) (M3)
+- [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
+
+## License
+
+[MIT](LICENSE)
