@@ -85,7 +85,7 @@ On AArch64 this is the equivalent of x86 "protected mode" with ring 0 and ring 3
 | MMU-3 | P0 | `MAIR_EL1` has attr0 = Device-nGnRE (`0x04`) and attr1 = Normal write-back cacheable (`0xFF`). RAM is Normal and inner-shareable; devices are Device. |
 | MMU-4 | P0 | Kernel memory and devices: `AP` = EL1-only, `UXN=1`. User block: `AP` = EL0 read/write, `PXN=1`. |
 | MMU-5 | P0 | Turning the MMU on follows the architectural sequence: write MAIR/TCR/TTBR0 → `isb` → `tlbi vmalle1` → `dsb ish` → set `SCTLR_EL1.{M,C,I}` → `isb`. |
-| MMU-6 | P0 | Kernel W^X (D1): an L3 table for the kernel block maps `.text` read-only + executable, `.rodata` read-only + XN, and `.data`/`.bss` read/write + XN. The linker script aligns these sections to 4 KiB. |
+| MMU-6 | P0 | Kernel W^X (D1): an L3 table for the kernel block maps `.text` + `.rodata` read-only + executable, and `.data`/`.bss`/stack read/write + XN. The linker script starts the writable part on a new 4 KiB page. (Constants share the code's pages: a separate page would cost up to 4 KiB of image padding, and W^X still holds.) |
 | MMU-7 | P0 | A 4 KiB **guard page** below the kernel stack (unmapped), so a stack overflow faults instead of silently corrupting `.bss`. This needs the L3 table from MMU-6. |
 | MMU-8 | P0 | After copying the user program, clean the data cache to the point of unification (`dc cvau`) and invalidate the instruction cache (`ic iallu`) before running it. |
 

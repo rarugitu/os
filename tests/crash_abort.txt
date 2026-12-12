@@ -1,0 +1,6 @@
+# crash_abort.txt — reading an address with nothing behind it is reported, not ignored (PRD 0001 criterion 3)
+< ^Grazie
+< KERNEL PANIC: unexpected exception
+< EC=0x25 \(data abort, same EL\)
+< FAR_EL1: 0000000048000000
+< ^System halted\.$

@@ -1,6 +1,6 @@
 # 0001 — Boot & serial console
 
-- Status: Draft
+- Status: Implemented (M1)
 - Owner: @rarugitu
 - Milestone: M1 (Hello)
 - Last updated: 2026-12-13
@@ -134,10 +134,11 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
 
 ## Verification tasks (during M1)
 
-- [ ] V1: Confirm that QEMU's DTB placement for a bare ELF image never overlaps `0x4008_0000` (expected: the DTB goes at `0x4000_0000`, limited to the space below the ELF's lowest address).
-- [ ] V2: Confirm that QEMU raises a synchronous external abort (not a silent read of 0) for `0x4800_0000`. If it doesn't, pick another hole in the `virt` memory map.
+- [x] V1: Confirm that QEMU's DTB placement for a bare ELF image never overlaps `0x4008_0000` (expected: the DTB goes at `0x4000_0000`, limited to the space below the ELF's lowest address). **Done:** the kernel boots and runs normally at `0x4008_0000`.
+- [x] V2: Confirm that QEMU raises a synchronous external abort (not a silent read of 0) for `0x4800_0000`. If it doesn't, pick another hole in the `virt` memory map. **Done:** QEMU 10.0 reports `ESR_EL1=0x96000010` (EC 0x25, synchronous external abort) with `FAR_EL1=0x48000000`.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Decided D1–D2. The remaining items are verification tasks.
+- 2026-12-13: Implemented in M1. V1 and V2 verified. M1 powers off after the banner (instead of halting) so tests can check a clean exit. The source layout follows 0006 (`kernel/console.c` holds `kprintf`).

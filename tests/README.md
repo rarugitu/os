@@ -1,0 +1,24 @@
+# tests/ — automated boot and shell tests
+
+`make test` boots Grazie in QEMU, types into its serial console and checks the
+replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
+
+- `run.py` is the test runner (Python 3, standard library only). It starts a fresh QEMU
+  for each case file and prints `PASS` or `FAIL` for each one. If a file fails, it also
+  prints the whole serial transcript so you can see what went wrong.
+- `*.txt` are the case files: the tests themselves, written as data.
+
+Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell_cases.txt`
+(add `--verbose` to see each step). `make test` passes the right QEMU command for you.
+
+## Case file format
+
+    # comment            blank lines and lines starting with # are ignored
+    < REGEX              wait (up to 5 s) until REGEX appears after the previous match
+    > TEXT               type TEXT and press Enter (sends TEXT + "\r")
+    ~ TEXT               type TEXT exactly, after decoding escapes like \x7f \x03 \r \\
+    = N                  wait for QEMU to exit and check that its exit status is N
+
+Regexes use Python's `re.MULTILINE`, and `\r` is removed from the output first, so
+`^` and `$` match line starts and ends. A whole file must finish within 30 s.
+End each file with `> poweroff` and `= 0`, so a hang counts as a failure (TST-5).

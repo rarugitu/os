@@ -1,0 +1,18 @@
+# tools/ — helper scripts for the build
+
+These are small Python 3 scripts (standard library only) that the `Makefile`
+runs for you. They aren't part of the kernel, so they don't count towards the
+line budget.
+
+| Script | Run by | What it does |
+|--------|--------|--------------|
+| `count_lines.py` | `make loc` | Counts **code lines** (not blank, not only a comment) in C, assembly and linker scripts, prints a table per directory and the comment-to-code ratio, and fails if the total is over the milestone budget (PRD 0006). |
+| `check_headers.py` | `make lint` | Checks the rules from PRD 0006: every source file starts with a header comment (COM-1), no unnamed hex constants outside `board/*.h` (COM-4), no files nested too deeply (LAY-1), and a `README.md` in every code directory (LAY-2). |
+
+Run them by hand from the repository root:
+
+    python3 tools/count_lines.py --max 1000 cpu board drivers kernel lib user linker.ld
+    python3 tools/check_headers.py
+
+Each problem is printed as `file:line: message`, so most editors can jump
+straight to it. Both scripts exit with status 0 on success and 1 on failure.
