@@ -87,10 +87,10 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
 
 1. `make run` boots in QEMU and prints, within 1 s:
    ```
-   tiny-os <githash> (EL1, timer 62500000 Hz)
+   Grazie <githash> (EL1, timer 62500000 Hz)
    ```
 2. A debug build flag (`make run PANIC_TEST=1`) runs `brk #0` after the banner, and the dump prints `EC=0x3c (BRK)` and the faulting `ELR`.
-3. A debug build that reads an address with no device behind it prints a data-abort dump instead of hanging silently. (Not `0x0`: that is flash on `virt` and reads fine.)
+3. A debug build (`make run ABORT_TEST=1`) that reads `0x4800_0000` prints a data-abort dump instead of hanging silently. That address is the first one past the end of the 128 MiB of RAM, where nothing is mapped. (`0x0` won't work: it's flash on `virt` and reads fine.)
 4. `make gdb` lets GDB attach, stop at `kmain`, and step through it.
 5. The flat binary is ≤ 8 KiB at the end of M1.
 
@@ -120,12 +120,19 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
   linker.ld
   ```
 
-## Risks & open questions
+## Decisions
 
-- [ ] Confirm QEMU's DTB placement for a bare ELF image never overlaps `0x4008_0000` (expected: the DTB goes at `0x4000_0000`, limited to the space below the ELF's lowest address).
-- [ ] Should the banner show the DTB pointer (`x0` at entry) for future use? It costs a few bytes.
-- [ ] Which address do we use to trigger a data abort on `virt`? Pick a hole in the memory map and document it.
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | Print the DTB pointer (`x0` at entry) in the banner? | **No.** Nothing uses it until a device-tree PRD exists. | 2026-12-13 |
+| D2 | Which address triggers the data-abort test? | **`0x4800_0000`**, the first address past 128 MiB of RAM (see V2). | 2026-12-13 |
+
+## Verification tasks (during M1)
+
+- [ ] V1: Confirm that QEMU's DTB placement for a bare ELF image never overlaps `0x4008_0000` (expected: the DTB goes at `0x4000_0000`, limited to the space below the ELF's lowest address).
+- [ ] V2: Confirm that QEMU raises a synchronous external abort (not a silent read of 0) for `0x4800_0000`. If it doesn't, pick another hole in the `virt` memory map.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
+- 2026-12-13: Decided D1–D2. The remaining items are verification tasks.

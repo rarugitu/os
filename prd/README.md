@@ -1,6 +1,6 @@
 # Product Requirements Documents
 
-This directory holds the PRDs for **tiny-os** (working name), a minimal operating
+This directory holds the PRDs for **Grazie**, a minimal operating
 system written from scratch in C and a little AArch64 assembly.
 
 ## Index
@@ -47,6 +47,8 @@ other PRD inherits.
 ## Requirements      (table: ID | Priority | Requirement)
 ## Acceptance criteria
 ## Technical notes
-## Risks & open questions
+## Decisions         (table: # | Question | Decision | Date)
+## Open questions    (decisions still needed; move each to Decisions once answered)
+## Verification tasks (facts to check while implementing; not decisions)
 ## Changelog
 ```

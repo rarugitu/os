@@ -47,7 +47,7 @@ and the size budget on every PR.
 | `make size` | P0 | Prints section sizes (kernel and user separately from M3) and the flat-binary size versus the milestone budget in 0000. Fails if over budget. |
 | `make loc` | P1 | Counts C + asm lines (excluding `tests/`, `tools/`) and fails above the milestone budget in 0000. |
 | `make clean` | P0 | Removes `build/`. |
-| `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi4`/`rpi3` arrive in M4. |
+| `BOARD=…` | P0 | Selects the board layer. Default `qemu-virt`; `rpi4` arrives in M4. |
 
 ### QEMU invocation (reference)
 
@@ -78,6 +78,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 | CI-2 | P1 | A matrix builds with both clang and GCC. |
 | CI-3 | P1 | Uploads `kernel.elf` and `kernel.bin` as artifacts and posts the size (and change since `main`) in the job summary. |
 | CI-4 | P0 | Total CI time is ≤ 2 min. |
+| CI-5 | P0 | Uses the distro's QEMU (`apt install qemu-system-arm`) and prints `qemu-system-aarch64 --version` in the log, so a behaviour change can be traced to a QEMU upgrade (D2). |
 
 ## Acceptance criteria
 
@@ -92,12 +93,19 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 - QEMU may buffer output, so the runner reads without blocking and matches against the accumulated buffer, not line by line.
 - `-no-reboot` turns a guest reset into a QEMU exit, so `reboot` can be tested too.
 
-## Risks & open questions
+## Decisions
 
-- [ ] Is `expect` or `pexpect` preferable to plain Python? (Proposed: plain stdlib, to avoid extra dependencies.)
-- [ ] Do we pin a QEMU version in CI? (Proposed: use the distro QEMU, and pin only if behaviour differs between versions.)
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | What drives QEMU in the tests? | **Plain Python 3 standard library** (`subprocess` + `selectors`). No pexpect, no Tcl `expect`. | 2026-12-13 |
+| D2 | Pin the QEMU version in CI? | **No. Use the distro QEMU and log its version** (CI-5). Pin only if a version difference breaks tests. | 2026-12-13 |
+
+## Open questions
+
+None at the moment.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Added M3 isolation and system-call tests, per-milestone budgets and a user/kernel link-separation check.
+- 2026-12-13: Decided D1–D2 (stdlib runner, distro QEMU). Added CI-5.

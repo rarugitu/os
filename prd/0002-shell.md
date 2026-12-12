@@ -9,10 +9,10 @@
 
 A built-in, single-threaded shell. It reads a line from the console, splits it
 into arguments, and runs one of a fixed set of built-in commands. It is the only
-"program" tiny-os runs.
+"program" Grazie runs.
 
 In M2 the shell runs inside the kernel at EL1. In M3 (0005) it moves to user space (EL0)
-with no behaviour change except `peek`/`poke` (see SHU-1 to SHU-4 in 0005). To make
+with no behaviour change except `peek` (see SHU-1 to SHU-4 in 0005). To make
 that move cheap, write it as a user program from day one (next section).
 
 ## Designed for the move to user mode
@@ -38,7 +38,7 @@ that move cheap, write it as a user program from day one (next section).
 ## User experience
 
 ```
-tiny-os 1a2b3c4 (EL1, timer 62500000 Hz)
+Grazie 1a2b3c4 (EL1, timer 62500000 Hz)
 Type 'help' for commands.
 > help
 help             list commands
@@ -46,7 +46,6 @@ echo ARGS...     print arguments
 uptime           seconds since boot
 info             CPU and system info
 peek ADDR [N]    hexdump N bytes (default 64) at ADDR
-poke ADDR VAL    write 32-bit VAL to ADDR
 reboot           reset the machine
 poweroff         power off the machine
 > uptime
@@ -92,7 +91,7 @@ unknown command: frobnicate
 | SH-22 | P0 | `uptime` | Prints the time since boot as `S.mmm s`, from `CNTPCT_EL0` and `CNTFRQ_EL0` (boot counter value saved in `kmain`). No interrupts needed. |
 | SH-23 | P1 | `info` | Prints `MIDR_EL1` (implementer and part number decoded for Cortex-A53/A72/A76), current EL, timer frequency, kernel load address and image size. |
 | SH-24 | P1 | `peek ADDR [N]` | Hexdumps `N` bytes (default 64, max 4096) as 32-bit words plus ASCII. `ADDR` must be 4-byte aligned (MMU off ⇒ strict alignment). |
-| SH-25 | P2 | `poke ADDR VAL` | Writes a 32-bit value. Prints a warning first, since it can crash the machine, and that is accepted. **Removed in M3** (0005 SHU-3). |
+| ~~SH-25~~ | — | ~~`poke ADDR VAL`~~ | **Dropped** (D1). The ID is not reused. |
 | SH-26 | P1 | `reboot` | PSCI `SYSTEM_RESET` (`0x8400_0009`). Falls back to `panic` if the call returns. |
 | SH-27 | P1 | `poweroff` | PSCI `SYSTEM_OFF` (`0x8400_0008`). QEMU must exit, so the automated tests can end cleanly. |
 
@@ -118,12 +117,19 @@ unknown command: frobnicate
 - **Source layout:** `user/shell.c` (editor, parser, dispatch), `user/cmds.c` (commands).
   In M2 these are linked into the kernel; in M3 they become the EL0 program.
 
-## Risks & open questions
+## Decisions
 
-- [ ] Do we need `poke` at all, or does it only add a way to crash the machine? (Currently P2, and removed in M3 anyway.)
-- [ ] Is the 128-byte line and 8-argument limit enough? (Proposed: yes for v1.)
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | Keep `poke` in M2? | **Dropped entirely.** M3 would remove it anyway, and the `fault` command (0005 SHU-4) covers "crash the machine on purpose" demos. | 2026-12-13 |
+| D2 | Are a 128-byte line and 8 arguments enough? | **Yes**, keep both limits. | 2026-12-13 |
+
+## Open questions
+
+None at the moment.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: The shell is written as a future user program (`user/`, a narrow call interface) ahead of the M3 move to EL0. `poke` is removed in M3.
+- 2026-12-13: Decided D1–D2. `poke` is dropped entirely.

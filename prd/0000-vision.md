@@ -7,7 +7,7 @@
 
 ## Summary
 
-tiny-os is the smallest useful operating system we can write from scratch:
+Grazie is the smallest useful operating system we can write from scratch:
 an AArch64 kernel in freestanding C plus a small amount of assembly. It boots,
 talks over a serial console, and runs an interactive shell. From M3 on, the shell
 runs as an unprivileged **user-space** program (EL0), separated from the kernel
@@ -67,13 +67,14 @@ These are deliberately excluded to keep the OS tiny. Each could get its own futu
 |----------|--------|-----------|
 | Architecture | AArch64 (ARMv8-A) | Modern, clean exception model; matches common ARM dev hosts. |
 | Primary target | QEMU `virt`, `cortex-a72`, 1 core, 128 MiB | Free, fast iteration, debuggable with GDB. |
-| Secondary target | Raspberry Pi (model TBD, see 0004) | Real hardware milestone. |
+| Secondary target | Raspberry Pi 4B (see 0004) | Real hardware milestone. Same Cortex-A72 core as the QEMU target. |
 | Language | C11 (freestanding) + GNU-syntax AArch64 asm | Small output, transparent codegen. |
 | Toolchain | `clang` + `ld.lld` (GCC `aarch64-none-elf` also supported) | One cross toolchain on macOS and Linux. |
 | Console | PL011 UART, polled | One driver gives both input and output. |
 | Exception level | Kernel at EL1; from M3, user programs at EL0 | Drops from EL2 if started there (Raspberry Pi). |
 | Memory | MMU off in M1–M2; MMU on with a static identity map from M3 | Debug the boot path first, then add protection. |
 | Output format | ELF for QEMU and GDB; flat binary for the Pi and size accounting | |
+| License | MIT | Permissive, and familiar to anyone who wants to reuse the code. |
 
 ## Milestones
 
@@ -91,6 +92,10 @@ cooperative or preemptive scheduling.
 ## Size budgets
 
 The budgets are enforced by `make size` and `make loc` (0003). They may grow only by editing this table.
+
+**Image size** means the size of the whole flat binary (`kernel.bin`) as loaded: kernel
+code, read-only data, initialized data and the built-in user program. `.bss`,
+stacks and page tables aren't stored in the file, so they don't count.
 
 | Milestone | Flat image | C + asm lines |
 |-----------|-----------|---------------|
@@ -124,14 +129,21 @@ The budgets are enforced by `make size` and `make loc` (0003). They may grow onl
 4. **Fail loudly.** Every unexpected kernel exception prints a diagnostic dump and halts.
    User faults (M3+) are reported in one line, and the user program is restarted.
 
+## Decisions
+
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | Project name | **Grazie** (replaces the working name "tiny-os", which was easy to confuse with TinyOS) | 2026-12-13 |
+| D2 | License | **MIT** (`LICENSE` at the repo root) | 2026-12-13 |
+| D3 | Raspberry Pi model for M4 | **Pi 4B** (see 0004) | 2026-12-13 |
+| D4 | What the size budget counts | **The whole flat image**, `.bss` excluded (see *Size budgets*) | 2026-12-13 |
+
 ## Open questions
 
-- [ ] Project name (working name: *tiny-os*).
-- [ ] License (MIT? BSD-2? 0BSD?).
-- [ ] Which Raspberry Pi model is the M4 target (see 0004)?
-- [ ] Should the size budget count only `.text` + `.rodata`, or the whole flat image? (Proposed: the whole flat image.)
+None at the moment.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Added M3 Isolation (0005, kernel/user split). The Raspberry Pi port moves to M4. Added per-milestone size budgets and a security-model section.
+- 2026-12-13: Decided D1–D4 (the name is Grazie, MIT license, Pi 4B, budget counts the whole image).

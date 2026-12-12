@@ -7,7 +7,7 @@
 
 ## Summary
 
-Split tiny-os into **kernel space** and **user space**. The kernel turns on the
+Split Grazie into **kernel space** and **user space**. The kernel turns on the
 MMU, keeps its own memory unreachable from user mode, and runs the shell as an
 unprivileged **EL0** program. The shell reaches the kernel only through system calls
 (`svc`). If the shell misbehaves (touches kernel memory, runs a privileged
@@ -49,7 +49,7 @@ On AArch64 this is the equivalent of x86 "protected mode" with ring 0 and ring 3
  │ device block(s)           │  Device-nGnRE, EL1 only, XN everywhere
  │  e.g. 0x0900_0000 (UART)  │
  ├───────────────────────────┤
- │ kernel 2 MiB block        │  EL1 only. With L3 pages (P1):
+ │ kernel 2 MiB block        │  EL1 only. Mapped with 4 KiB L3 pages:
  │  .text  RX (EL1)          │    text RX, rodata R, data/bss/stacks RW+XN
  │  .rodata R                │  never accessible at EL0
  │  .data/.bss RW XN         │
@@ -85,8 +85,8 @@ On AArch64 this is the equivalent of x86 "protected mode" with ring 0 and ring 3
 | MMU-3 | P0 | `MAIR_EL1` has attr0 = Device-nGnRE (`0x04`) and attr1 = Normal write-back cacheable (`0xFF`). RAM is Normal and inner-shareable; devices are Device. |
 | MMU-4 | P0 | Kernel memory and devices: `AP` = EL1-only, `UXN=1`. User block: `AP` = EL0 read/write, `PXN=1`. |
 | MMU-5 | P0 | Turning the MMU on follows the architectural sequence: write MAIR/TCR/TTBR0 → `isb` → `tlbi vmalle1` → `dsb ish` → set `SCTLR_EL1.{M,C,I}` → `isb`. |
-| MMU-6 | P1 | Kernel W^X: an L3 table for the kernel block maps `.text` read-only + executable, `.rodata` read-only + XN, and `.data`/`.bss` read/write + XN. The linker script aligns these sections to 4 KiB. |
-| MMU-7 | P1 | A 4 KiB **guard page** below the kernel stack (unmapped), so a stack overflow faults instead of silently corrupting `.bss`. This needs the L3 table from MMU-6. |
+| MMU-6 | P0 | Kernel W^X (D1): an L3 table for the kernel block maps `.text` read-only + executable, `.rodata` read-only + XN, and `.data`/`.bss` read/write + XN. The linker script aligns these sections to 4 KiB. |
+| MMU-7 | P0 | A 4 KiB **guard page** below the kernel stack (unmapped), so a stack overflow faults instead of silently corrupting `.bss`. This needs the L3 table from MMU-6. |
 | MMU-8 | P0 | After copying the user program, clean the data cache to the point of unification (`dc cvau`) and invalidate the instruction cache (`ic iallu`) before running it. |
 
 ### User mode
@@ -129,7 +129,7 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
 |----|-----|--------|
 | SHU-1 | P0 | The shell talks to the console only via `read`/`write`, and `uptime`, `info`, `reboot` and `poweroff` use their system calls. |
 | SHU-2 | P0 | `peek ADDR` reads memory **as the user program**: a user address works, while a kernel or device address triggers a user fault and the shell restarts. This doubles as a manual isolation demo. |
-| SHU-3 | P0 | `poke` is removed. (It was P2 in 0002, and writing to arbitrary memory is exactly what isolation forbids.) |
+| SHU-3 | — | There is no `poke`: it was dropped in 0002 (D1), and writing to arbitrary memory is exactly what isolation forbids. There is also no debug system call for reading kernel memory (D2). Use `make gdb` for that. |
 | SHU-4 | P1 | New `fault KIND` command for testing: `kread` (read kernel memory), `kwrite` (write kernel memory), `kexec` (jump into kernel text), `priv` (run `mrs x0, sctlr_el1`, a privileged instruction), `dev` (read the UART registers directly). Every kind must produce a user fault and a shell restart. |
 
 ## Acceptance criteria
@@ -137,7 +137,7 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
 1. Boot shows the banner, then `MMU on`, then the shell prompt, with the shell running at EL0. `info` reports `EL0` for the shell (the kernel reads the caller's level from `SPSR_EL1`, since EL0 can't read `CurrentEL`) and `EL1` for the kernel.
 2. Every `fault KIND` from SHU-4 prints a `[user fault: …]` line, then the prompt returns. The kernel never panics.
 3. A test-only system call made with a kernel address (`write(0x40080000, 16)`) returns `-EFAULT` and outputs nothing.
-4. The whole 0002 test session still passes (except `poke`), now running in user mode.
+4. The whole 0002 test session still passes, now running in user mode. (Test cases for `peek` at kernel addresses now expect a user fault.)
 5. A debug build that recurses infinitely in the kernel hits the guard page (MMU-7) and prints a panic dump instead of corrupting memory.
 6. The flat binary is ≤ 24 KiB and the source is ≤ 2,000 lines (0000).
 
@@ -148,7 +148,7 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
 - **Exclusive load/store instructions** work on Normal cacheable memory after this milestone, but we still don't need them (single core, no interrupts).
 - **Without PAN, the kernel can always touch user memory.** CHK-1 to CHK-3 are the only
   protection. Keep every user-memory access in one file (`kernel/uaccess.c`) so it's easy to audit.
-- **Cost:** about 8 KiB of page tables, in `.bss` so not in the image (L1 + L2, plus one L3 for P1).
+- **Cost:** 12 KiB of page tables (L1 + L2 + one L3 for the kernel block), in `.bss`, so not in the image.
   The code cost is about 4–6 KiB, mostly the duplicated `printf` and the trap/system-call glue.
 - **Source layout (proposed):**
   ```
@@ -161,13 +161,25 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
   linker.ld                 .user.* sections with VMA ≠ LMA
   ```
 
-## Risks & open questions
+## Decisions
 
-- [ ] Use 2 MiB blocks only (simplest, about 8 KiB of tables) or 4 KiB pages everywhere? (Proposed: 2 MiB blocks, plus one L3 table for kernel W^X as P1.)
-- [ ] Should `peek` of kernel memory survive as a **kernel-mediated debug system call**, compiled in only with `DEBUG=1`? It's useful for exploring the machine but weakens the isolation story. (Proposed: no.)
-- [ ] Should the kernel move to a higher-half address using `TTBR1`, as Linux does? That would make it more realistic but cost more. (Proposed: not in this milestone.)
-- [ ] An infinite loop in user code hangs the machine until a timer/interrupt PRD exists. Is that acceptable for M3? (Proposed: yes, and document it.)
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | How fine-grained is the mapping? | **2 MiB blocks, plus one 4 KiB-page (L3) table for the kernel block.** Kernel W^X (MMU-6) and the stack guard page (MMU-7) are P0. About 12 KiB of tables. | 2026-12-13 |
+| D2 | A debug system call to read kernel memory? | **No.** Isolation stays clean; use GDB to inspect the kernel. | 2026-12-13 |
+| D3 | Higher-half kernel (`TTBR1`)? | **No. Identity map for M3.** Revisit when there are multiple processes. | 2026-12-13 |
+| D4 | Is a looping user program hanging the machine acceptable? | **Yes, as a documented known limitation** until a timer/interrupt PRD exists. | 2026-12-13 |
+
+## Known limitations
+
+- A user program stuck in an endless loop hangs the system (D4). There's no timer interrupt to take control back.
+- The kernel can access user memory without restriction (no PAN on ARMv8.0). CHK-1 to CHK-3 are the only guard against kernel bugs here.
+
+## Open questions
+
+None at the moment.
 
 ## Changelog
 
 - 2026-12-13: Initial draft.
+- 2026-12-13: Decided D1–D4. MMU-6 and MMU-7 are promoted to P0, and a known-limitations section was added.
