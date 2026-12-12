@@ -5,20 +5,22 @@
  * EL1, exception vectors) and calls kmain() with the Exception Level we
  * were started at. From here on, everything is C.
  *
- * Milestone M1 ("Hello") does just this:
+ * The start-up order:
  *   1. start the board's devices (the UART),
  *   2. print a banner,
  *   3. optionally run a crash test (KERNEL_TEST=brk|abort, for `make test`),
- *   4. power off: there's nothing else to do yet.
+ *   4. run the shell (user/shell.c). It never returns; if it somehow did,
+ *      we'd power off.
  *
  * Read next: board/qemu-virt.c (board_init), drivers/uart.c, then
- *            cpu/vectors.S and cpu/exceptions.c to see what a crash looks like.
+ *            user/shell.c for what happens after the banner.
  */
 #include <stdint.h>
 
 #include "kernel/kernel.h"
 #include "board/board.h"
 #include "cpu/cpu.h"
+#include "user/shell.h"
 
 /* Facts recorded at boot, used elsewhere (declared in kernel/kernel.h). */
 unsigned int kernel_boot_el;
@@ -67,6 +69,10 @@ void kmain(unsigned int boot_el)
 
     run_kernel_test();
 
-    kprintf("Hello from %s! Nothing more to do yet: powering off.\n", board_name);
+    /* In M2 the shell is just a function we call. In M3 it becomes a
+     * separate program running in user mode. */
+    shell_main();
+
+    kprintf("The shell returned: powering off.\n");
     board_power_off();
 }

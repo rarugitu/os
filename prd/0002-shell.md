@@ -1,6 +1,6 @@
 # 0002 — Interactive shell
 
-- Status: Draft
+- Status: Implemented (M2)
 - Owner: @rarugitu
 - Milestone: M2 (Shell)
 - Last updated: 2026-12-13
@@ -135,3 +135,4 @@ None at the moment.
 - 2026-12-13: Initial draft.
 - 2026-12-13: The shell is written as a future user program (`user/`, a narrow call interface) ahead of the M3 move to EL0. `poke` is removed in M3.
 - 2026-12-13: Decided D1–D2. `poke` is dropped entirely.
+- 2026-12-13: Implemented in M2. Extra details: `user/print.c` buffers `printf` output (64 bytes) before `sys_write`, more than 8 words prints `too many arguments`, `info` reports the kernel's memory footprint, and the system-call contract lives in `kernel/syscall_abi.h`. `tests/shell.txt` covers every P0/P1 requirement.

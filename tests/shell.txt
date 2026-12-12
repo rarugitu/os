@@ -1,0 +1,76 @@
+# shell.txt — a scripted session covering every shell command and the line editor (TST-3, PRD 0002)
+< ^Grazie \S+ \(EL1, timer \d+ Hz\)$
+< ^Type 'help' for commands\.$
+< ^> $
+
+# help lists every command with its usage (SH-20)
+> help
+< ^help\s+list commands$
+< ^peek ADDR \[N\]\s+hexdump
+< ^poweroff\s+switch the machine off$
+
+# echo joins its arguments with single spaces (SH-21)
+> echo hello    world
+< ^hello world$
+
+# uptime prints seconds with three decimals (SH-22)
+> uptime
+< ^\d+\.\d{3} s$
+
+# info decodes the CPU (SH-23)
+> info
+< ^CPU\s+: Arm Cortex-A72 \(MIDR_EL1 [0-9a-f]+\)$
+< ^Timer\s+: \d+ Hz$
+
+# peek hexdumps memory: our own kernel image starts with the boot code (SH-24)
+> peek 0x40080000 16
+< ^40080000: [0-9a-f]{8} [0-9a-f]{8} [0-9a-f]{8} [0-9a-f]{8}  .{16}$
+> peek 0x40080000 5
+< ^40080000: [0-9a-f]{8} [0-9a-f]{8} +.{5}$
+> peek 0x40080002
+< ^peek: ADDR must be a multiple of 4$
+> peek 0x40080000 99999
+< ^peek: N must be between 1 and 4096$
+> peek banana
+< ^peek: not a number
+> peek
+< ^usage: peek ADDR \[N\]$
+
+# unknown commands and empty lines (SH-12, SH-13)
+> frobnicate
+< ^unknown command: frobnicate$
+>
+< ^> $
+
+# the line editor: backspace (both codes), Ctrl-C, Ctrl-U, arrow keys (SH-3, SH-5, SH-6, SH-7)
+~ abc\x7f\x08d\r
+< ^unknown command: ad$
+~ \x7f\x7fecho ok-after-backspace-on-empty\r
+< ^ok-after-backspace-on-empty$
+~ xyz\x03
+< \^C$
+> echo after-ctrl-c
+< ^after-ctrl-c$
+~ garbage\x15echo cleared\r
+< ^cleared$
+~ \x1b[A\x1b[Decho arrows-ignored\r
+< ^arrows-ignored$
+~ echo crlf\r\n
+< ^crlf$
+< ^> $
+
+# too many words, and a 300-character line: extra characters are dropped (SH-4, SH-10)
+> echo 1 2 3 4 5 6 7 8 9
+< ^too many arguments \(at most 8 words\)$
+> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+< ^unknown command: a{127}$
+> echo still-alive
+< ^still-alive$
+
+# number parsing: decimal and hex (SH-15)
+> peek 1073741824 4
+< ^40000000:
+
+# poweroff makes QEMU exit cleanly (SH-27, TST-5)
+> poweroff
+= 0

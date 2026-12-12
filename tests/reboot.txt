@@ -1,0 +1,4 @@
+# reboot.txt — reboot resets the machine; with -no-reboot QEMU exits instead (SH-26)
+< ^> $
+> reboot
+= 0

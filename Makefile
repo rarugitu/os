@@ -26,7 +26,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M1
+MILESTONE := M2
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -125,8 +125,12 @@ KERNEL_SRCS := \
 	kernel/main.c \
 	kernel/console.c \
 	kernel/panic.c \
+	kernel/syscall.c \
 	lib/printf.c \
 	lib/string.c \
+	user/shell.c \
+	user/commands.c \
+	user/print.c \
 	$(BOARD_SRCS)
 
 # Each board, toolchain and test variant gets its own build directory, so
@@ -200,7 +204,7 @@ RUN_TESTS := python3 tests/run.py
 test: all
 	$(MAKE) --no-print-directory KERNEL_TEST=brk all
 	$(MAKE) --no-print-directory KERNEL_TEST=abort all
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(ELF)" tests/boot.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(ELF)" tests/boot.txt tests/shell.txt tests/reboot.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-brk/kernel.elf" tests/crash_brk.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-abort/kernel.elf" tests/crash_abort.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
