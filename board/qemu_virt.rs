@@ -68,6 +68,10 @@ pub const PCIE_ECAM: Option<u64> = Some(0x40_1000_0000);
 pub const PCIE_WINDOW: Option<u64> = Some(0x1000_0000);
 pub const PCIE_CPU_OFFSET: u64 = 0;
 
+/// The firmware console of QEMU with UEFI firmware is the serial port already,
+/// so a debug build of the EFI loader (LOADER_DEBUG=1) doesn't echo to it.
+pub const LOADER_ECHO_SERIAL: bool = false;
+
 /// PSCI conduit (board/psci.rs): QEMU answers smc when the machine starts at
 /// EL2 (-M virt,virtualization=on), and hvc when it starts at EL1.
 pub fn psci_uses_smc() -> bool {

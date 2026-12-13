@@ -225,11 +225,15 @@ $(BIN): $(ELF)
 # The loader carries the flat kernel binary (efi/loader.rs reads the file named
 # by HENIEK_KERNEL_IMAGE with include_bytes!), as the kernel carries the shell.
 # The UEFI target makes a complete PE/COFF program, BOOTAA64.EFI, by itself.
+# Two options for its linker (lld-link, which speaks Windows' dialect):
+#   /DEBUG:NONE  no separate .pdb debug file (no tool here reads it)
+#   /Brepro      no time stamp in the header: the same bytes on every build
 $(EFI_APP): efi/loader.rs $(BIN) $(EFI_SETTINGS) Makefile
 	@mkdir -p $(dir $@)
 	HENIEK_KERNEL_IMAGE=$(abspath $(BIN)) HENIEK_KERNEL_BASE=$(KERNEL_BASE) \
 	HENIEK_USER_BASE=$(USER_BASE) \
 	$(RUSTC) $(RUSTFLAGS) --target $(EFI_TARGET) $(EFI_CFG) --crate-type bin \
+		-C link-arg=/DEBUG:NONE -C link-arg=/Brepro \
 		--crate-name BOOTAA64 --emit link=$@,dep-info=$(BUILD)/efi-loader.d efi/loader.rs
 
 # A FAT image and a bootable ISO with \EFI\BOOT\BOOTAA64.EFI on them.

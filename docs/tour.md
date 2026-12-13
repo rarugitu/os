@@ -325,28 +325,29 @@ adds a small program for the firmware to run: the **EFI loader** in [`efi/`](../
 
 ```
 UEFI firmware
-  └─ runs BOOTAA64.EFI (efi/loader.c)      MMU on, firmware in charge
+  └─ runs BOOTAA64.EFI (efi/loader.rs)     MMU on, firmware in charge
        1. prints a message on the VM window
        2. checks the UART address in the ACPI tables
        3. reserves the kernel's memory (AllocatePages)
        4. copies the kernel there (it's carried inside the loader)
        5. ExitBootServices: the firmware steps aside
-       6. caches and MMU off (efi/handoff.S), jump
+       6. caches and MMU off (efi/handoff.rs), jump
   └─ cpu/boot.rs                           exactly as on every other board
 ```
 
 ### 1. An EFI application is just a file with a header
 
-UEFI runs programs in the PE/COFF format, the format of Windows `.exe` files.
-[`efi/header.S`](../efi/header.S) writes that header by hand, field by field: the
+UEFI runs programs in the PE/COFF format, the format of Windows `.exe` files: an
 "MZ" signature, the machine type (`0xaa64`), the entry point, and where the code
-and data are. Everything after it is ordinary code, built by the same compiler as
-the kernel.
+and data are. The Rust compiler knows UEFI as a target of its own
+(`aarch64-unknown-uefi`), so it writes that header itself, and everything after it
+is ordinary code, built by the same compiler as the kernel. (The C version of
+Heniek wrote the header by hand, field by field, as Linux does for its arm64 image.)
 
 ### 2. Russian dolls
 
-`BOOTAA64.EFI` contains `kernel.bin` (via `.incbin`, in
-[`efi/kernel_image.S`](../efi/kernel_image.S)), which contains `user.bin`, the
+`BOOTAA64.EFI` contains `kernel.bin` (via `include_bytes!`, in
+[`efi/loader.rs`](../efi/loader.rs)), which contains `user.bin`, the
 shell. The kernel didn't change at all for Parallels: only a board header and this
 loader are new.
 
@@ -355,7 +356,7 @@ loader are new.
 The firmware runs with the MMU and caches on, and the kernel expects them off. The
 catch: the kernel copy may still be sitting in the data cache, not in memory. If we
 just switched the caches off, the kernel would run whatever stale bytes were in
-memory. [`efi/handoff.S`](../efi/handoff.S) cleans the caches first, then switches
+memory. [`efi/handoff.rs`](../efi/handoff.rs) cleans the caches first, then switches
 them off, then throws away anything the CPU fetched in between.
 
 ### 4. Fail loudly, even before the kernel runs
@@ -604,7 +605,7 @@ exactly one interrupt, number 27, the timer's. There are two generations to hand
   registers (`ICC_...`).
 
 Where is it? On QEMU and the Pi, the board header knows. Parallels publishes only ACPI
-tables, so the EFI loader reads the **MADT** ([`efi/loader.c`](../efi/loader.c),
+tables, so the EFI loader reads the **MADT** ([`efi/loader.rs`](../efi/loader.rs),
 `find_gic()`) and passes the addresses on in the boot info record. Before trusting any
 of it, `gic::init()` sets the timer to "now" and checks the interrupt really shows up
 (`ISR_EL1`); otherwise `wfi` could sleep forever, so Heniek keeps polling instead.
