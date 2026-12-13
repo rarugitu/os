@@ -1,0 +1,255 @@
+/*
+ * loader.c — the EFI loader: from UEFI firmware to Grazie's kernel
+ *
+ * On QEMU and the Raspberry Pi, something simply copies the kernel to its
+ * address and jumps to it. A Parallels VM works like a modern PC instead:
+ * its UEFI firmware runs an "EFI application" from a disk, and keeps
+ * control of the machine (memory, screen, devices) until the application
+ * says it's done. This file is that application. Its job, in order:
+ *
+ *   1. say hello on the firmware's console (the VM window),
+ *   2. check that the UART is where board/<board>.h says (ACPI DBG2 table),
+ *   3. ask the firmware for exactly the memory the kernel needs,
+ *   4. copy the kernel there (it's embedded in this file: efi/kernel_image.S),
+ *   5. tell the firmware to step aside (ExitBootServices),
+ *   6. switch the MMU and caches off and jump (efi/handoff.S).
+ *
+ * After step 5 the firmware is gone: no more printing on the VM window,
+ * no more memory allocation. That's why everything that can fail happens
+ * before it, with a clear message.
+ *
+ * Read next: efi/handoff.S, then cpu/boot.S, where the kernel starts.
+ * Reference: UEFI Specification 2.10, sections 7.2 (memory) and 7.4 (ExitBootServices).
+ */
+#include <stdarg.h>
+#include <stdint.h>
+
+#include "efi/efi.h"
+#include "board/board.h"
+#include "lib/printf.h"
+#include "lib/string.h"
+
+/* Passed in by the Makefile: the kernel's and the shell's addresses. */
+#define USER_MEMORY_SIZE (2UL * 1024 * 1024)
+#define MEMORY_START     KERNEL_BASE_ADDRESS
+#define MEMORY_END       (USER_BASE_ADDRESS + USER_MEMORY_SIZE)
+
+/* ACPI: the GUID under which UEFI publishes the ACPI 2.0+ tables, written
+ * as the bytes appear in memory (8868e871-e4f1-11d3-bc22-0080c73c8881). */
+static const uint8_t acpi_20_guid[16] = {0x71, 0xe8, 0x68, 0x88, 0xf1, 0xe4, 0xd3, 0x11,
+                                         0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81};
+#define ACPI_HEADER_SIZE      36  /* every ACPI table starts with 36 bytes of header */
+#define RSDP_XSDT_ADDRESS     24  /* RSDP: where the 64-bit table list (XSDT) is */
+#define DBG2_DEVICE_OFFSET    36  /* DBG2: offset of the first debug-device entry */
+#define DBG2_DEVICE_COUNT     40  /* DBG2: number of entries */
+#define DEVICE_LENGTH         1   /* entry: its own length */
+#define DEVICE_PORT_TYPE      12  /* entry: what kind of port */
+#define DEVICE_ADDRESS_OFFSET 18  /* entry: where its address structure is */
+#define ADDRESS_FIELD         4   /* address structure: where the 64-bit address is */
+#define PORT_TYPE_SERIAL      0x8000
+
+#define MEMORY_MAP_BYTES  (32 * 1024)
+#define EXIT_ATTEMPTS     3       /* tries at ExitBootServices (see step 5) */
+#define CONVENTIONAL_MEMORY 7     /* memory-map type of free RAM */
+
+/* From efi/kernel_image.S, efi/header.S and efi/efi.ld. */
+extern const char kernel_image_start[], kernel_image_end[];
+/* Linked at address 0 and reached PC-relatively, so these give the
+ * run-time start and end of the loader in memory, wherever UEFI put it. */
+extern char efi_image_start[], __efi_image_end[];
+
+/* From efi/handoff.S. */
+void efi_clean_to_memory(uint64_t start, uint64_t end);
+__attribute__((noreturn)) void efi_handoff(uint64_t entry, uint64_t start, uint64_t end);
+
+static struct efi_system_table *system_table;
+static uint8_t memory_map[MEMORY_MAP_BYTES];
+
+/* ---- Printing on the firmware console ------------------------------------
+ * UEFI wants UTF-16 text with "\r\n" line endings. We reuse lib/printf.c's
+ * formatter and convert each character, flushing a small buffer at a time. */
+struct console_buffer {
+    efi_char16 text[64];
+    int length;
+};
+
+static void flush(struct console_buffer *buffer)
+{
+    buffer->text[buffer->length] = 0;
+    system_table->console_out->output_string(system_table->console_out, buffer->text);
+    buffer->length = 0;
+}
+
+static void put_char16(char c, void *context)
+{
+    struct console_buffer *buffer = context;
+    if (c == '\n') {
+        put_char16('\r', context);
+    }
+    buffer->text[buffer->length++] = (efi_char16)c;
+    if (buffer->length == 62) {
+        flush(buffer);
+    }
+}
+
+static void print(const char *format, ...)
+{
+    struct console_buffer buffer = {.length = 0};
+    va_list args;
+    va_start(args, format);
+    format_output(put_char16, &buffer, format, args);
+    va_end(args);
+    flush(&buffer);
+}
+
+/* ---- Reading ACPI tables ---------------------------------------------------
+ * ACPI fields are often not aligned, so we read them byte by byte (memcpy)
+ * instead of through pointers to wider types. */
+static uint64_t read_u64(const uint8_t *p)
+{
+    uint64_t value;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+static uint32_t read_u32(const uint8_t *p)
+{
+    uint32_t value;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+static uint16_t read_u16(const uint8_t *p)
+{
+    uint16_t value;
+    memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+/* Find the ACPI table with this 4-letter signature, or return 0. */
+static const uint8_t *find_acpi_table(const char *signature)
+{
+    for (uint64_t i = 0; i < system_table->number_of_table_entries; i++) {
+        struct efi_configuration_table *entry = &system_table->configuration_table[i];
+        if (memcmp(entry->vendor_guid, acpi_20_guid, sizeof(acpi_20_guid)) != 0) {
+            continue;
+        }
+        const uint8_t *rsdp = entry->vendor_table;
+        const uint8_t *xsdt = (const uint8_t *)read_u64(rsdp + RSDP_XSDT_ADDRESS);
+        uint32_t length = read_u32(xsdt + 4);
+        for (uint32_t offset = ACPI_HEADER_SIZE; offset + 8 <= length; offset += 8) {
+            const uint8_t *table = (const uint8_t *)read_u64(xsdt + offset);
+            if (memcmp(table, signature, 4) == 0) {
+                return table;
+            }
+        }
+    }
+    return 0;
+}
+
+/* The address of the first serial port in the DBG2 table, or 0 if there's none. */
+static uint64_t dbg2_serial_address(void)
+{
+    const uint8_t *dbg2 = find_acpi_table("DBG2");
+    if (!dbg2) {
+        return 0;
+    }
+    const uint8_t *device = dbg2 + read_u32(dbg2 + DBG2_DEVICE_OFFSET);
+    for (uint32_t i = 0; i < read_u32(dbg2 + DBG2_DEVICE_COUNT); i++) {
+        if (read_u16(device + DEVICE_PORT_TYPE) == PORT_TYPE_SERIAL) {
+            const uint8_t *address = device + read_u16(device + DEVICE_ADDRESS_OFFSET);
+            return read_u64(address + ADDRESS_FIELD);
+        }
+        device += read_u16(device + DEVICE_LENGTH);
+    }
+    return 0;
+}
+
+/* ---- The memory map --------------------------------------------------------- */
+static efi_status get_memory_map(uint64_t *map_key, uint64_t *map_size,
+                                 uint64_t *descriptor_size)
+{
+    uint32_t descriptor_version;
+    *map_size = sizeof(memory_map);
+    return system_table->boot_services->get_memory_map(
+        map_size, (struct efi_memory_descriptor *)memory_map, map_key, descriptor_size,
+        &descriptor_version);
+}
+
+/* Print the free RAM ranges: what to look at if the kernel's memory isn't free. */
+static void print_free_memory(void)
+{
+    uint64_t key, size, step;
+    if (get_memory_map(&key, &size, &step) != EFI_SUCCESS) {
+        return;
+    }
+    print("Free memory ranges:\n");
+    for (uint64_t offset = 0; offset < size; offset += step) {
+        struct efi_memory_descriptor *d = (void *)(memory_map + offset);
+        if (d->type == CONVENTIONAL_MEMORY) {
+            print("  %lx - %lx\n", d->physical_start,
+                  d->physical_start + d->number_of_pages * EFI_PAGE_SIZE);
+        }
+    }
+}
+
+/* ---- The entry point: the firmware calls this ---------------------------- */
+efi_status efi_main(efi_handle image, struct efi_system_table *table)
+{
+    system_table = table;
+    print("\nGrazie EFI loader: starting Grazie on the serial port.\n");
+    print("Its console is the VM's serial port, not this screen (docs/parallels.md).\n");
+
+    /* 2. Is the UART where the board header says? Fail loudly if not. */
+    uint64_t uart = dbg2_serial_address();
+    if (uart && uart != BOARD_UART_BASE) {
+        print("ERROR: the firmware says the UART is at %lx, but %s says %lx.\n", uart,
+              BOARD_HEADER, BOARD_UART_BASE);
+        return EFI_UNSUPPORTED;
+    }
+
+    /* 3. Claim the kernel's and the shell's memory, at their fixed addresses. */
+    uint64_t address = MEMORY_START;
+    uint64_t pages = (MEMORY_END - MEMORY_START) / EFI_PAGE_SIZE;
+    efi_status status = system_table->boot_services->allocate_pages(
+        EFI_ALLOCATE_ADDRESS, EFI_LOADER_DATA, pages, &address);
+    if (status != EFI_SUCCESS) {
+        print("ERROR: memory %lx - %lx isn't free (status %lx).\n", MEMORY_START, MEMORY_END,
+              status);
+        print_free_memory();
+        return status;
+    }
+#ifdef LOADER_DEBUG
+    print_free_memory();
+#endif
+
+    /* 4. Copy the kernel to its address. */
+    uint64_t kernel_size = (uint64_t)(kernel_image_end - kernel_image_start);
+    memcpy((void *)MEMORY_START, kernel_image_start, kernel_size);
+    print("Kernel copied to %lx (%lu bytes). Handing over; this screen stays as it is.\n",
+          MEMORY_START, kernel_size);
+
+    /* 5. Say goodbye to the firmware. ExitBootServices needs the "key" of
+     * the latest memory map. If anything changed the map in between, the
+     * call fails, and the specification says: get the map again and retry.
+     * No printing in between: that could change the map again. */
+    uint64_t key, size, step;
+    for (int attempt = 0; attempt < EXIT_ATTEMPTS; attempt++) {
+        status = get_memory_map(&key, &size, &step);
+        if (status == EFI_SUCCESS) {
+            status = system_table->boot_services->exit_boot_services(image, key);
+        }
+        if (status == EFI_SUCCESS || status == EFI_BUFFER_TOO_SMALL) {
+            break;
+        }
+    }
+    if (status != EFI_SUCCESS) {
+        print("ERROR: ExitBootServices failed (status %lx).\n", status);
+        return EFI_LOAD_ERROR;
+    }
+
+    /* 6. The firmware is gone. Make our own code safe to run with the caches
+     * off, then switch them off and jump (efi/handoff.S). */
+    efi_clean_to_memory((uint64_t)efi_image_start, (uint64_t)__efi_image_end);
+    efi_handoff(MEMORY_START, MEMORY_START, MEMORY_END);
+}

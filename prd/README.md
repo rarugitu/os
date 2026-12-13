@@ -14,6 +14,7 @@ system written from scratch in C and a little AArch64 assembly.
 | 0003 | [Build, test & CI](0003-build-test-ci.md)          | Implemented | M1–M3 |
 | 0005 | [Kernel/user isolation](0005-user-mode-isolation.md) | Implemented | M3  |
 | 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Implemented (hardware check pending) | M4 |
+| 0007 | [Running under Parallels Desktop](0007-parallels.md) | Implemented (Parallels check pending) | M5 |
 
 The table is ordered by milestone. IDs follow the order in which PRDs were written.
 

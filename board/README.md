@@ -9,7 +9,10 @@ interface in `board.h`, so no other file needs `#ifdef`s for a particular board.
 |------|--------------|
 | `board.h` | **Start here.** The interface every board implements. |
 | `qemu-virt.h` | Addresses and clock speeds of QEMU's `virt` machine. |
-| `qemu-virt.c` | Starts the UART; powers off and resets through PSCI firmware calls. |
+| `qemu-virt.c` | Starts the UART; power goes through `psci.c`. |
+| `psci.c` | Power off and reboot through PSCI firmware calls (QEMU virt and Parallels). |
+| `parallels.h` | Addresses in a Parallels Desktop VM (checked at boot by the EFI loader). |
+| `parallels.c` | Starts the UART. The VM is started through UEFI: see `efi/`. |
 | `rpi4.h` | Addresses and clock speeds of the Raspberry Pi 4B. |
 | `rpi4.c` | Connects the UART to GPIO 14/15; reboots and halts with the watchdog. |
 | `rpi4-config.txt` | The firmware's `config.txt`, copied onto the SD card by `make sdcard`. |

@@ -307,3 +307,61 @@ exactly the kind of code that only real hardware tests.
 
 **What you've seen in M4:** board layers, firmware and boot files, pin
 multiplexing, and why emulators aren't the whole truth.
+
+---
+
+## Chapter 5 (M5): starting from UEFI firmware
+
+On QEMU and the Raspberry Pi, something copies Grazie to its address and jumps to
+it. A Parallels Desktop VM works like a modern PC instead: it starts **UEFI
+firmware**, which looks for a program at `\EFI\BOOT\BOOTAA64.EFI` on a disk, runs
+it, and stays in charge of the machine until that program says it's done. So M5
+adds a small program for the firmware to run: the **EFI loader** in [`efi/`](../efi/).
+
+```
+UEFI firmware
+  └─ runs BOOTAA64.EFI (efi/loader.c)      MMU on, firmware in charge
+       1. prints a message on the VM window
+       2. checks the UART address in the ACPI tables
+       3. reserves the kernel's memory (AllocatePages)
+       4. copies the kernel there (it's carried inside the loader)
+       5. ExitBootServices: the firmware steps aside
+       6. caches and MMU off (efi/handoff.S), jump
+  └─ cpu/boot.S                            exactly as on every other board
+```
+
+### 1. An EFI application is just a file with a header
+
+UEFI runs programs in the PE/COFF format, the format of Windows `.exe` files.
+[`efi/header.S`](../efi/header.S) writes that header by hand, field by field: the
+"MZ" signature, the machine type (`0xaa64`), the entry point, and where the code
+and data are. Everything after it is ordinary code, built by the same compiler as
+the kernel.
+
+### 2. Russian dolls
+
+`BOOTAA64.EFI` contains `kernel.bin` (via `.incbin`, in
+[`efi/kernel_image.S`](../efi/kernel_image.S)), which contains `user.bin`, the
+shell. The kernel didn't change at all for Parallels: only a board header and this
+loader are new.
+
+### 3. Turning the lights off carefully
+
+The firmware runs with the MMU and caches on, and the kernel expects them off. The
+catch: the kernel copy may still be sitting in the data cache, not in memory. If we
+just switched the caches off, the kernel would run whatever stale bytes were in
+memory. [`efi/handoff.S`](../efi/handoff.S) cleans the caches first, then switches
+them off, then throws away anything the CPU fetched in between.
+
+### 4. Fail loudly, even before the kernel runs
+
+Parallels doesn't document its virtual hardware, and it has changed between
+releases. So before handing over, the loader compares the UART address in the
+firmware's ACPI **DBG2** table with `board/parallels.h`. If they differ, it says so
+on the VM's screen instead of booting a kernel that would print nothing.
+
+**Try it:** `make test` boots the loader under QEMU with open-source UEFI firmware
+(edk2). On a Mac with Parallels, see [`docs/parallels.md`](parallels.md).
+
+**What you've seen in M5:** UEFI firmware, PE/COFF files, boot services and
+ExitBootServices, ACPI tables, and cache maintenance when switching the MMU off.

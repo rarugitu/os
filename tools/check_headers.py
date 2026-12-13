@@ -39,7 +39,7 @@ import re
 import sys
 
 # The top-level directories that hold Grazie's source code (PRD 0006 layout).
-CODE_DIRECTORIES = ["cpu", "board", "drivers", "kernel", "lib", "user"]
+CODE_DIRECTORIES = ["cpu", "board", "drivers", "kernel", "lib", "user", "efi"]
 
 # Files directly in the repository root that are also checked.
 ROOT_SOURCE_FILES = ["linker.ld"]

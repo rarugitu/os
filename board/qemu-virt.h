@@ -42,4 +42,8 @@
  * (KERNEL_TEST=abort): the first byte after the end of RAM. */
 #define BOARD_UNMAPPED_ADDRESS 0x48000000UL
 
+/* PSCI conduit (board/psci.c): QEMU answers smc when the machine starts at
+ * EL2 (-M virt,virtualization=on), and hvc when it starts at EL1. */
+#define BOARD_PSCI_USES_SMC (kernel_boot_el == 2)
+
 #endif /* BOARD_QEMU_VIRT_H */

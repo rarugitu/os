@@ -19,6 +19,7 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 | `crash_brk.txt` | `KERNEL_TEST=brk` | a kernel exception gives a register dump |
 | `crash_abort.txt` | `KERNEL_TEST=abort` | a bad kernel memory access is reported |
 | `crash_stack.txt` | `KERNEL_TEST=stack` | a kernel stack overflow hits the guard page (M3) |
+| `efi.txt` | normal, inside the EFI loader, under QEMU + UEFI firmware | the UEFI boot path (M5); `boot_el2.txt` also runs with the firmware at EL2 |
 
 Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
 (add `--verbose` to see each step). `make test` passes the right QEMU command for you.
