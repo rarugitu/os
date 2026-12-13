@@ -1,7 +1,7 @@
 # 0011 — An idle CPU: sleeping between key presses
 
-- Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI) and
-  in Parallels (100% → 21–23%); a real Pi 4 still to check (V3, V5)
+- Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI), in
+  Parallels (100% → 21–23%) and on a real Raspberry Pi 4 (`info`: 96.3% idle)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
 - Last updated: 2026-12-13
@@ -257,6 +257,7 @@ needed, why, and where it is, so a reader can see the whole chain.
 | QEMU `virt`, GICv3 (`gic-version=3`) | 100% | 6% |
 | QEMU `raspi4b` (four cores) | 400% | 5.5% |
 | Parallels on an M5 Mac (Parallels' own CPU figure) | 100% | 21–23% |
+| A real Raspberry Pi 4 (`info`, since boot) | 0% idle | 96.3% idle |
 | `info` inside Heniek, any of these | — | `Idle : 98–99% of the time since boot` |
 
 Why Parallels stays at about 22% while Heniek is 98.6% idle: `IDLE_DEBUG=1` shows ~1,250
@@ -395,11 +396,16 @@ measurement, D2 (1 ms) was kept.
 - [ ] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
   Activity Monitor). Also that keys and the pointer are as responsive as before.
   CPU: 100% → 21–23% (Parallels' window); responsiveness still to confirm.
-- [ ] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
+- [x] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
   leaves the GIC usable from EL1 for non-secure interrupts.
+  Yes: the real Pi 4 sleeps through the GIC-400 at 0xFF84_1000, from EL1 after the
+  firmware's armstub, and `info` shows 96.3% idle. That figure counts from power-on, so
+  it includes start-up (USB through the hubs takes a few seconds) and creeps up the
+  longer the Pi waits at the prompt.
 - [x] V4: That Parallels takes the virtual CPU off the real one on `wfi` (V2 shows it):
   yes, once the timer's interrupt is acknowledged (implementation note 10).
-- [ ] V5: `CNTVOFF_EL2` on the Pi: set by the firmware, or garbage unless we set it.
+- [x] V5: `CNTVOFF_EL2` on the Pi: set by the firmware, or garbage unless we set it.
+  Moot: `cpu/boot.S` sets it to 0 itself, and the timer wakes the Pi as it should.
 - [x] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses: yes, and the
   timer's interrupt arrives there (`GIC: v2 at 0xff841000`, `tests/idle.txt`).
 
@@ -432,3 +438,5 @@ measurement, D2 (1 ms) was kept.
   other interrupt at start-up; `IDLE_DEBUG=1` added to measure it.
 - 2026-12-13: Checked in Parallels: 100% → 21–23%, `info` 98.6% idle (V1, V4). The rest
   is Parallels' cost per wake-up; D2's 1 ms tick kept after that measurement.
+- 2026-12-13: Checked on a real Raspberry Pi 4: the GIC-400 works from EL1, `info` shows
+  96.3% idle (V3, V5).
