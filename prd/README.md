@@ -1,7 +1,8 @@
 # Product Requirements Documents
 
 This directory holds the PRDs for **Heniek**, a minimal operating
-system written from scratch in C and a little AArch64 assembly.
+system written from scratch, first in C and since PRD 0012 in Rust, with a
+little AArch64 assembly.
 
 ## Index
 
@@ -19,6 +20,7 @@ system written from scratch in C and a little AArch64 assembly.
 | 0009 | [A console on the screen: HDMI on the Pi, the window in Parallels](0009-hdmi-console.md) | Implemented, verified in Parallels (real Pi check pending) | M6 |
 | 0010 | [USB keyboard and mouse](0010-usb-input.md) | Implemented, verified on a Pi 4 and in Parallels | M6 |
 | 0011 | [An idle CPU: sleeping between key presses](0011-idle-cpu.md) | Implemented | M7 |
+| 0012 | [Heniek in Rust](0012-rust.md) | Implemented (real Pi and Parallels check pending) | after M7 |
 
 The table is ordered by milestone. IDs follow the order in which PRDs were written.
 

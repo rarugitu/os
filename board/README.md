@@ -2,20 +2,18 @@
 
 Heniek runs on QEMU's `virt` machine and (from M4) on a Raspberry Pi 4. They
 have the same kind of CPU but put their devices at different addresses and
-reboot in different ways. All of those differences live here, behind the
-interface in `board.h`, so no other file needs `#ifdef`s for a particular board.
+reboot in different ways. All of those differences live here: every board file
+offers the same names (`UART_BASE`, `init()`, `power_off()`, ...), and
+`mod.rs` picks one of them, so no other file needs a `#[cfg]` for a particular board.
 
 | File | What it does |
 |------|--------------|
-| `board.h` | **Start here.** The interface every board implements. |
-| `qemu-virt.h` | Addresses and clock speeds of QEMU's `virt` machine. |
-| `qemu-virt.c` | Starts the UART; power goes through `psci.c`. |
-| `psci.c` | Power off and reboot through PSCI firmware calls (QEMU virt and Parallels). |
-| `parallels.h` | Addresses in a Parallels Desktop VM (checked at boot by the EFI loader). |
-| `parallels.c` | Starts the UART. The VM is started through UEFI: see `efi/`. |
-| `rpi4.h` | Addresses and clock speeds of the Raspberry Pi 4B. |
-| `rpi4.c` | Connects the UART to GPIO 14/15; reboots and halts with the watchdog. |
-| `rpi4-pcie.c` | Switches on the Pi's PCI Express link to the VL805 USB controller, and has the GPU load the VL805's firmware. |
+| `mod.rs` | **Start here.** Picks the board file for `make BOARD=...` (`--cfg board="..."`), and lists what each board must offer. |
+| `qemu_virt.rs` | Addresses and clock speeds of QEMU's `virt` machine. Starts the UART; power goes through `psci.rs`. |
+| `psci.rs` | Power off and reboot through PSCI firmware calls (QEMU virt and Parallels). |
+| `parallels.rs` | Addresses in a Parallels Desktop VM (checked at boot by the EFI loader). The VM is started through UEFI: see `efi/`. |
+| `rpi4.rs` | Addresses and clock speeds of the Raspberry Pi 4B. Connects the UART to GPIO 14/15; reboots and halts with the watchdog. |
+| `rpi4_pcie.rs` | Switches on the Pi's PCI Express link to the VL805 USB controller, and has the GPU load the VL805's firmware. |
 | `rpi4-config.txt` | The firmware's `config.txt`, put into the disk image by `make image` (and the folder by `make sdcard`). |
 | `rpi4-firmware.sha256` | Which Pi firmware release to download, and the hash of every file. |
 
@@ -55,4 +53,4 @@ usb: keyboard and mouse on port P.T               (a mouse with a keyboard inter
 `pcie: no link` or a firmware of `00000000` points at PCIe; a line about the device
 itself (`usb: device on port P.S: ...`) points at USB. `make image BOARD=rpi4
 USB_DEBUG=1` prints much more.
-Only `board/*.h` files may contain raw hardware addresses (PRD 0006 COM-4).
+Raw hardware addresses live in the board files, each with a name: `pub const UART_BASE: u64 = ...` (PRD 0006 COM-4).

@@ -2,7 +2,7 @@
 
 **A tiny operating system for AArch64, written from scratch to be read and learned from.**
 
-Heniek is a minimal OS in freestanding C and a little ARM assembly. It boots on
+Heniek is a minimal OS in Rust (`no_std`, no crates) and a little ARM assembly. It boots on
 QEMU's `virt` machine (and later on a Raspberry Pi 4B), talks to you over a serial
 console, and runs a small interactive shell. Along the way it shows the core ideas
 of an operating system, from the first instruction after power-on to a protected
@@ -19,6 +19,8 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 > (GICv2 on QEMU and the Pi, GICv3 in Parallels) and Ctrl+C stops a looping program.
 > In Parallels it went from 100% to about 22% of a core, and a real Pi 4 sleeps 96% of the
 > time. Still to do: checks on a real Pi for M4 and M6; they pass their tests under QEMU.
+> Since M7, Heniek is written in Rust instead of C (PRD 0012): the same design, the same
+> output, every test unchanged.
 
 ## Why Heniek?
 
@@ -32,7 +34,8 @@ enough to teach how an OS works.**
 - **Tiny by design.** The whole image is at most 24 KiB, and the code is at most 2,000 lines
   (comments are free and don't count). Size limits are checked automatically, so every
   feature has to earn its place.
-- **No hidden code.** There's no libc, no bootloader framework and no third-party runtime. Every
+- **No hidden code.** There's no libc, no Rust crates, no bootloader framework and no
+  third-party runtime: only Rust's `core` library, which needs nothing but a CPU. Every
   instruction that runs is in this repository (plus the Pi's firmware on real hardware).
 - **Real concepts.** Exception levels, a vector table, an MMU with page tables,
   kernel/user isolation and system calls: small, but done properly.
@@ -82,8 +85,8 @@ and compare it with the next.
 |---|---|
 | Architecture | AArch64 (ARMv8-A), single core |
 | Targets | QEMU `virt` (Cortex-A72), then Raspberry Pi 4B |
-| Language | C11 (freestanding) + GNU AArch64 assembly |
-| Toolchain | `clang` + `ld.lld` (GCC also supported) |
+| Language | Rust 2024 (`#![no_std]`), with AArch64 assembly in `global_asm!` where the CPU needs it |
+| Toolchain | `rustc` alone (no Cargo), pinned in `rust-toolchain.toml`; LLVM's `llvm-objcopy` |
 | Console | PL011 UART and USB keyboards, polled every 1 ms; the CPU sleeps in between (M7) |
 | Memory | MMU off in M1–M2; identity-mapped with kernel/user protection from M3 |
 | Tests | Python script that boots QEMU headless and drives the shell, run in CI on every PR |
@@ -98,9 +101,9 @@ The folders are deliberately shallow (one level deep), so nothing is hard to fin
 ```
 cpu/       code that talks directly to the CPU: boot, exceptions, MMU, user mode
 board/     everything that differs between machines: QEMU, Raspberry Pi, Parallels
-drivers/   device drivers (the UART serial port)
+drivers/   device drivers: the UART, the screen, the GIC, USB keyboards and mice
 kernel/    the kernel's own logic: startup order, system calls, loading the shell
-lib/       small helpers shared by kernel and shell (printf, string functions)
+lib/       small helpers for the kernel (global variables, device registers, the font)
 user/      the shell, which runs as a user program
 efi/       the EFI loader: how UEFI firmware (e.g. in Parallels) starts Heniek
 tests/     automated boot and shell tests
@@ -115,17 +118,17 @@ New to the code? Read these files in this order. The guided tour in
 [`docs/tour.md`](docs/tour.md) tells the same story in prose.
 
 1. [`linker.ld`](linker.ld): where everything goes in memory
-2. [`cpu/boot.S`](cpu/boot.S): the first instructions after power-on
-3. [`kernel/main.c`](kernel/main.c): `kmain()`, the first C function
-4. [`board/board.h`](board/board.h) and [`board/qemu-virt.c`](board/qemu-virt.c): what differs per machine
-5. [`drivers/uart.c`](drivers/uart.c): the serial port
-6. [`kernel/console.c`](kernel/console.c) and [`lib/printf.c`](lib/printf.c): printing
-7. [`cpu/vectors.S`](cpu/vectors.S) and [`cpu/exceptions.c`](cpu/exceptions.c): what happens when things go wrong
-8. [`cpu/mmu.c`](cpu/mmu.c): page tables, and who may touch which memory
-9. [`kernel/user_loader.c`](kernel/user_loader.c) and [`cpu/usermode.S`](cpu/usermode.S): starting the shell at EL0
-10. [`user/shell.c`](user/shell.c) and [`user/commands.c`](user/commands.c): the shell
-11. [`user/syscalls.S`](user/syscalls.S), [`kernel/syscall.c`](kernel/syscall.c) and [`kernel/uaccess.c`](kernel/uaccess.c): system calls, from both sides
-12. [`efi/loader.c`](efi/loader.c) and [`efi/handoff.S`](efi/handoff.S): starting Heniek from UEFI firmware
+2. [`cpu/boot.rs`](cpu/boot.rs): the first instructions after power-on
+3. [`kernel/main.rs`](kernel/main.rs): the kernel's list of modules, and `kmain()`, the first Rust function
+4. [`board/mod.rs`](board/mod.rs) and [`board/qemu_virt.rs`](board/qemu_virt.rs): what differs per machine
+5. [`drivers/uart.rs`](drivers/uart.rs): the serial port
+6. [`kernel/console.rs`](kernel/console.rs) and [`lib/global.rs`](lib/global.rs): printing, and the kernel's global variables
+7. [`cpu/vectors.rs`](cpu/vectors.rs) and [`cpu/exceptions.rs`](cpu/exceptions.rs): what happens when things go wrong
+8. [`cpu/mmu.rs`](cpu/mmu.rs): page tables, and who may touch which memory
+9. [`kernel/user_loader.rs`](kernel/user_loader.rs) and [`cpu/usermode.rs`](cpu/usermode.rs): starting the shell at EL0
+10. [`user/shell.rs`](user/shell.rs) and [`user/commands.rs`](user/commands.rs): the shell
+11. [`user/syscalls.rs`](user/syscalls.rs), [`kernel/syscall.rs`](kernel/syscall.rs) and [`kernel/uaccess.rs`](kernel/uaccess.rs): system calls, from both sides
+12. [`efi/loader.rs`](efi/loader.rs) and [`efi/handoff.rs`](efi/handoff.rs): starting Heniek from UEFI firmware
 13. [`Makefile`](Makefile): how it's all built and tested
 
 ## Building and running
@@ -136,8 +139,9 @@ image and SD-card files for the Raspberry Pi 4, and a kernel for QEMU, with shor
 instructions ([`docs/release.md`](docs/release.md)).
 
 ```sh
-# macOS:          brew install llvm lld qemu
-# Debian/Ubuntu:  sudo apt install clang lld llvm qemu-system-arm make python3
+# Rust:           https://rustup.rs (rustup then installs the version in rust-toolchain.toml)
+# macOS:          brew install llvm qemu
+# Debian/Ubuntu:  sudo apt install llvm qemu-system-arm make python3
 
 make run      # build and boot in QEMU (quit with Ctrl-A, then x)
 make run-screen  # the same, plus a window showing Heniek's screen (needs QEMU's UEFI firmware)
@@ -174,11 +178,12 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0009 — A console on the screen: HDMI on the Pi, the window in Parallels](prd/0009-hdmi-console.md) (M6)
 - [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6: QEMU, Parallels and the Pi 4)
 - [0011 — An idle CPU: sleeping between key presses](prd/0011-idle-cpu.md) (M7, implemented)
+- [0012 — Heniek in Rust](prd/0012-rust.md) (after M7)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License
 
 [MIT](LICENSE)
 
-The screen font in `lib/font.c` is [Spleen](https://github.com/fcambus/spleen) by
+The screen font in `lib/font.rs` is [Spleen](https://github.com/fcambus/spleen) by
 Frederic Cambus, under the BSD 2-clause licence; its notice is kept in that file.
