@@ -114,7 +114,7 @@ else ifeq ($(BOARD),rpi4)
   # The Pi's firmware loads "kernel8.img" (a flat binary) at 0x80000 (RPI-1).
   KERNEL_BASE  := 0x80000
   USER_BASE    := 0x200000
-  BOARD_SRCS   := drivers/watchdog.c drivers/mailbox.c
+  BOARD_SRCS   := drivers/watchdog.c drivers/mailbox.c board/rpi4-pcie.c
   BIN_NAME     := kernel8.img
   IMAGE_NAME   := kernel8.img
   QEMU_MACHINE := -M raspi4b
@@ -448,6 +448,11 @@ EFI_TIMEOUTS := --step-timeout 60 --file-timeout 120
 # USB (PRD 0010): QEMU's xHCI controller with these devices on it ($(1)), and
 # the kernel image ($(2)). The `!` steps of the case files type on the
 # keyboard and move the mouse through QEMU's monitor.
+# Hubs three deep with a keyboard at the bottom, and a mouse on the first one
+# (PRD 0010 TST-20). QEMU names hub ports "1.2": port 2 of the hub on port 1.
+USB_HUBS = -device usb-hub,bus=xhci.0,port=1 -device usb-hub,bus=xhci.0,port=1.1 \
+	-device usb-hub,bus=xhci.0,port=1.1.1 -device usb-kbd,bus=xhci.0,port=1.1.1.1 \
+	-device usb-mouse,bus=xhci.0,port=1.2
 USB_QEMU = $(QEMU) $(QEMU_COMMON) -display none -serial stdio -monitor none \
 	-device qemu-xhci,id=xhci $(1) -kernel $(2)
 # Through UEFI, like Parallels: a keyboard, a tablet (an absolute pointer) and
@@ -475,9 +480,9 @@ test: all
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/$(IMAGE_NAME)" tests/syscalls.txt
 ifeq ($(BOARD),rpi4)
 	@# The HDMI screen, read back with screenshots (PRD 0009 TST-15, TST-16),
-	@# and a GPU that refuses to give us one (TST-17).
+	@# a GPU that refuses to give us one (TST-17), and no PCIe (0010 TST-34).
 	$(MAKE) --no-print-directory KERNEL_TEST=noscreen all
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" tests/screen.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" tests/screen.txt tests/rpi4_nopcie.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-noscreen/$(IMAGE_NAME)" tests/noscreen.txt
 endif
 ifeq ($(BOARD),qemu-virt)
@@ -485,6 +490,7 @@ ifeq ($(BOARD),qemu-virt)
 	$(MAKE) --no-print-directory KERNEL_TEST=baddesc all
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd -device usb-mouse,$(QEMU_IMAGE))" tests/usb.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,,$(QEMU_IMAGE))" tests/usb_none.txt tests/usb_hotplug.txt
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,$(USB_HUBS),$(QEMU_IMAGE))" tests/usb_hub.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd,$(BASE_BUILD)-test-baddesc/$(IMAGE_NAME))" \
 		tests/usb_baddesc.txt
 	$(MAKE) --no-print-directory KERNEL_TEST=hidparse all

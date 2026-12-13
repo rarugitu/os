@@ -14,12 +14,15 @@
  * With ECAM ("enhanced configuration access"), all of that is plain memory:
  * function f of device d on bus b sits at ecam + (b << 20 | d << 15 | f << 12).
  * Where ECAM is comes from the boot info record (the firmware's ACPI MCFG
- * table, read by the EFI loader), or from the board header (QEMU virt).
+ * table, read by the EFI loader), or from the board header (QEMU virt). The
+ * Pi 4 has no ECAM: board/rpi4-pcie.c starts its PCIe first, and shows us
+ * one function's configuration space at a time (board_pcie_config).
  *
  * A BAR ("base address register") holds the address of the device's
  * registers. UEFI firmware has already chosen one: we keep it. Started
  * without firmware (QEMU's `make run`), it's 0, and we put the registers at
- * the start of the board's PCI memory window.
+ * the start of the board's PCI memory window. (On the Pi, the CPU sees that
+ * window at another address: BOARD_PCIE_CPU_OFFSET higher.)
  *
  * Read next: drivers/xhci.c, the USB controller we're looking for.
  * Reference: PCI Express Base Specification, chapter 7 (configuration space).
@@ -51,6 +54,9 @@
 #define BAR_64BIT          0x4      /* the BAR's address continues in the next BAR */
 #define BAR_TYPE_MASK      0x6
 #define BAR_FLAGS_MASK     0xf
+#ifndef BOARD_PCIE_CPU_OFFSET
+#define BOARD_PCIE_CPU_OFFSET 0 /* the CPU sees PCIe addresses as they are */
+#endif
 
 /* Configuration space is read and written with accesses of exactly the
  * field's size, hence the volatile pointers of each width. */
@@ -76,9 +82,19 @@ static void write32(uint64_t address, uint32_t value)
 }
 #endif
 
-/* Where configuration space is: from the boot info record, else the board. */
-static int find_ecam(uint64_t *ecam, uint32_t *first_bus, uint32_t *last_bus)
+/* Where configuration space is: from the boot info record, else the board.
+ * (On the Pi: start PCIe, then buses 0 and 1, the controller and the VL805.) */
+static int find_ecam(uint64_t *ecam, uint32_t *first_bus, uint32_t *last_bus,
+                     const char **reason)
 {
+#ifdef BOARD_PCIE_CONTROLLER
+    *ecam = 0;
+    *first_bus = 0;
+    *last_bus = 1;
+    return board_pcie_start(reason);
+#else
+    (void)reason;
+#endif
     const struct boot_info *info = boot_info();
     if (info && info->pcie_ecam) {
         *ecam = info->pcie_ecam;
@@ -118,7 +134,19 @@ static uint64_t set_up_bar0(uint64_t config)
     }
     /* Switch on memory access and DMA. (16-bit field, written as such.) */
     *(volatile uint16_t *)(config + PCI_COMMAND) |= COMMAND_MEMORY | COMMAND_BUS_MASTER;
-    return address;
+    return address + BOARD_PCIE_CPU_OFFSET; /* where the CPU finds it */
+}
+
+/* Where a function's configuration space is (0: there's no such place). */
+static uint64_t config_space(uint64_t ecam, uint32_t bus, uint32_t device, uint32_t function)
+{
+#ifdef BOARD_PCIE_CONTROLLER
+    (void)ecam;
+    return board_pcie_config(bus, device, function);
+#else
+    return ecam + ((uint64_t)bus << ECAM_BUS_SHIFT) + (device << ECAM_DEVICE_SHIFT) +
+           (function << ECAM_FUNCTION_SHIFT);
+#endif
 }
 
 int pci_find(uint32_t class_code, struct pci_device *found, const char **reason)
@@ -126,8 +154,8 @@ int pci_find(uint32_t class_code, struct pci_device *found, const char **reason)
     uint64_t ecam;
     uint32_t first, last;
     *reason = 0;
-    if (find_ecam(&ecam, &first, &last) != 0) {
-        return -1; /* this board has no PCIe we can reach (yet): say nothing */
+    if (find_ecam(&ecam, &first, &last, reason) != 0) {
+        return -1; /* no PCIe we can reach: say why, or nothing if there's none */
     }
     if (last >= first + MAX_BUSES) {
         last = first + MAX_BUSES - 1;
@@ -135,9 +163,8 @@ int pci_find(uint32_t class_code, struct pci_device *found, const char **reason)
     for (uint32_t bus = first; bus <= last; bus++) {
         for (uint32_t device = 0; device < DEVICES_PER_BUS; device++) {
             for (uint32_t function = 0; function < FUNCTIONS; function++) {
-                uint64_t config = ecam + ((uint64_t)bus << ECAM_BUS_SHIFT) +
-                                  (device << ECAM_DEVICE_SHIFT) + (function << ECAM_FUNCTION_SHIFT);
-                if (read16(config + PCI_VENDOR_ID) == NO_DEVICE) {
+                uint64_t config = config_space(ecam, bus, device, function);
+                if (!config || read16(config + PCI_VENDOR_ID) == NO_DEVICE) {
                     break; /* no function here, so no more in this device either */
                 }
                 if (read32(config + PCI_CLASS_REVISION) >> 8 == class_code) {

@@ -1,0 +1,56 @@
+# usb_hub.txt — keyboards and mice behind hubs (PRD 0010 TST-20, USB-4, D4)
+# QEMU: a hub on the controller, a hub on its port 1, a third on that one's
+# port 1, and a keyboard at the bottom: three hubs deep, as on a Pi (its own
+# hub, plus two more: D4). A mouse sits on the first hub's port 2. QEMU's
+# hubs are full speed, so this doesn't test the high-speed hubs' transaction
+# translators (V5): the real Pi does.
+< ^usb: controller 1b36:000d at 00:01\.0, 8 ports$
+< ^usb: hub with 8 ports on port 5$
+< ^usb: hub with 8 ports on port 5\.1$
+< ^usb: mouse on port 5\.2$
+< ^usb: hub with 8 ports on port 5\.1\.1$
+< ^usb: keyboard on port 5\.1\.1\.1$
+< ^> $
+
+# Typing on the keyboard, three hubs down
+! type echo deep down
+! sendkey ret
+< ^deep down$
+
+# The mouse behind the first hub
+> mouse
+< ^x=512 y=384 buttons=---$
+! mouse_move 5 5
+< ^x=517 y=389 buttons=---$
+~ q
+< ^> $
+
+# Plugged in behind a hub while the shell runs: the hub's status endpoint
+# tells Heniek about it (USB-5)
+! device_add usb-kbd,id=k2,bus=xhci.0,port=1.3
+< ^usb: keyboard on port 5\.3$
+! type echo second
+! sendkey ret
+< ^second$
+! device_del k2
+< ^usb: keyboard removed from port 5\.3$
+
+# A fourth hub in the chain is one too many (D4)
+! device_add usb-hub,id=h4,bus=xhci.0,port=1.1.1.2
+< ^usb: hub too deep on port 5\.1\.1\.2, skipped$
+
+# A hub with a keyboard on it, plugged in and pulled out as one: the keyboard
+# goes with it. (Removed in slot order, so either line may come first.)
+! device_add usb-hub,id=h2,bus=xhci.0,port=2
+< ^usb: hub with 8 ports on port 6$
+! device_add usb-kbd,id=k3,bus=xhci.0,port=2.4
+< ^usb: keyboard on port 6\.4$
+! device_del h2
+< ^usb: (keyboard removed from port 6\.4|hub removed from port 6)$
+< ^usb: (keyboard removed from port 6\.4|hub removed from port 6)$
+> mouse
+< ^x=517 y=389 buttons=---$
+~ q
+< ^> $
+> poweroff
+= 0

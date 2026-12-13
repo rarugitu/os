@@ -106,6 +106,7 @@ SECTIONS
     ASSERT(USER_BASE % 0x200000 == 0, "USER_BASE must be 2 MiB aligned")
     ASSERT(USER_BASE >= (__kernel_start - __kernel_start % 0x200000) + 0x200000,
            "USER_BASE must be above the kernel's 2 MiB block")
+    ASSERT(__kernel_end <= USER_BASE, "the kernel (with its .dma pages) runs into user memory")
 
     /* Bookkeeping sections the compiler adds that we don't need at run time. */
     /DISCARD/ : {

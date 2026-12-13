@@ -13,11 +13,14 @@
  *   0x0000_0000  start of RAM; the firmware's spin table for the parked cores
  *   0x0008_0000  Heniek's kernel image is loaded here by the firmware
  *   0x0020_0000  user memory: the shell runs here (2 MiB)
+ *   0xFD50_0000  the PCI Express controller (board/rpi4-pcie.c)
  *   0xFE00_0000  start of the peripherals (24 MiB, up to 0xFF7F_FFFF)
  *   0xFE00_B880    the mailbox to the GPU: used to ask for a screen
  *   0xFE10_0000    power management: the watchdog, used to reboot
  *   0xFE20_0000    GPIO: which function each pin has
  *   0xFE20_1000    PL011 UART0: the serial console, on GPIO 14 and 15
+ *   0x6_0000_0000  PCI Express devices' registers (1 GiB window): the USB
+ *                  controller (VL805) appears here
  *
  * Reference: "BCM2711 ARM Peripherals" (Raspberry Pi Ltd), chapters 5 and 11.
  */
@@ -48,6 +51,17 @@
  * as twelve 2 MiB blocks (PRD 0004 RPI-2a). */
 #define BOARD_DEVICE_BASE 0xFE000000UL
 #define BOARD_DEVICE_SIZE 0x01800000UL
+
+/* PCI Express (PRD 0010 PCI-2). The USB sockets belong to a VL805 USB
+ * controller on PCIe, which Heniek starts itself (board/rpi4-pcie.c). The
+ * CPU reaches PCIe addresses 0xC000_0000.. through its window at
+ * 0x6_0000_0000.. (1 GiB), as in the Pi's device tree. drivers/pci.c gives
+ * the VL805's registers the PCIe address BOARD_PCIE_WINDOW; the CPU finds
+ * them BOARD_PCIE_CPU_OFFSET higher. */
+#define BOARD_PCIE_CONTROLLER  0xFD500000UL
+#define BOARD_PCIE_WINDOW      0xC0000000UL  /* PCIe side */
+#define BOARD_PCIE_WINDOW_SIZE 0x40000000UL
+#define BOARD_PCIE_CPU_OFFSET  (0x600000000UL - BOARD_PCIE_WINDOW)
 
 /* RAM: where it starts, and the part Heniek relies on (every Pi 4 has at
  * least 1 GiB). */

@@ -31,6 +31,12 @@
  * the registers and calls exception_panic() in cpu/exceptions.c, which
  * prints everything it knows and halts (EXC-2/3).
  *
+ * With one exception: probe_read32(), at the end of this file, reads an
+ * address where a device may or may not be. If nothing answers, the read
+ * faults, and instead of panicking we continue at the probe's "nothing
+ * there" exit. That's how the Pi kernel learns it runs in QEMU, which has
+ * no PCIe controller (board/rpi4-pcie.c).
+ *
  * Read next: cpu/exceptions.c, then cpu/usermode.S.
  * Reference: Arm ARM, D1.10 "Exception entry" and D1.10.2 "Exception vectors".
  */
@@ -115,9 +121,43 @@ panic_entry:
     str     x1, [sp, #FRAME_ELR]
     mrs     x1, spsr_el1            // CPU state at that moment
     str     x1, [sp, #FRAME_SPSR]
-    mov     x1, sp                  // 2nd argument: pointer to the frame
+    cmp     x0, #4                  // the kernel's own synchronous fault...
+    b.ne    1f
+    mrs     x1, elr_el1             // ...at the probe's read?
+    adr     x2, probe_read_instruction
+    cmp     x1, x2
+    b.eq    probe_failed
+1:  mov     x1, sp                  // 2nd argument: pointer to the frame
     bl      exception_panic         // 1st argument (x0) is still the slot number
     b       .                       // exception_panic never returns
+
+/* The probe's read faulted: go back to the kernel's own stack, and on to
+ * probe_read_nothing instead of the read. Its other registers are as they
+ * were; x0-x2 belong to probe_read32 (a function may change them), and its
+ * return address in x30 is untouched. Only SP_EL0, the user program's stack
+ * pointer, was used to park sp: so probes are for boot, before any user
+ * program runs. */
+probe_failed:
+    adr     x1, probe_read_nothing
+    msr     elr_el1, x1             // eret continues there
+    ldr     x1, [sp, #FRAME_SP]     // the stack pointer from before the fault
+    mov     sp, x1
+    eret                            // back to EL1, as before the fault
+
+/*
+ * uint64_t probe_read32(uint64_t address): read 32 bits at `address`, or
+ * return PROBE_NOTHING (cpu/cpu.h) if nothing answered.
+ */
+    .section .text
+    .global probe_read32
+probe_read32:
+    mov     x1, x0
+probe_read_instruction:
+    ldr     w0, [x1]                // may fault: see probe_failed above
+    ret
+probe_read_nothing:
+    mov     x0, #-1                 // PROBE_NOTHING: more than 32 bits can hold
+    ret
 
 /*
  * The panic stack: 4 KiB that nothing else uses. It lives in .bss, so it

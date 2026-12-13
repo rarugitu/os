@@ -33,4 +33,13 @@ __attribute__((noreturn)) void board_power_off(void);
 /* Restart the machine from scratch. */
 __attribute__((noreturn)) void board_reset(void);
 
+#ifdef BOARD_PCIE_CONTROLLER
+/* Boards whose PCI Express the kernel starts itself (the Pi 4:
+ * board/rpi4-pcie.c). Start it: 0 once the link is up, else -1 and *problem
+ * says why. Then: where function `function` of device `device` on bus `bus`
+ * shows its 4 KiB of configuration space, or 0 if there's no such place. */
+int board_pcie_start(const char **problem);
+uint64_t board_pcie_config(uint32_t bus, uint32_t device, uint32_t function);
+#endif
+
 #endif /* BOARD_BOARD_H */

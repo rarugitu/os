@@ -15,6 +15,7 @@ interface in `board.h`, so no other file needs `#ifdef`s for a particular board.
 | `parallels.c` | Starts the UART. The VM is started through UEFI: see `efi/`. |
 | `rpi4.h` | Addresses and clock speeds of the Raspberry Pi 4B. |
 | `rpi4.c` | Connects the UART to GPIO 14/15; reboots and halts with the watchdog. |
+| `rpi4-pcie.c` | Switches on the Pi's PCI Express link to the VL805 USB controller, and has the GPU load the VL805's firmware. |
 | `rpi4-config.txt` | The firmware's `config.txt`, put into the disk image by `make image` (and the folder by `make sdcard`). |
 | `rpi4-firmware.sha256` | Which Pi firmware release to download, and the hash of every file. |
 
@@ -36,5 +37,22 @@ You need a **3.3 V** USB-to-serial adapter (never 5 V), and a USB stick or a mic
    `picocom -b 115200 /dev/ttyUSB0`, then power the Pi on.
 
 Without the hardware, `make run BOARD=rpi4` runs the same image in QEMU's
-emulated Pi 4 (`raspi4b`).
+emulated Pi 4 (`raspi4b`). QEMU has no PCIe there, so no USB either: Heniek says
+`usb: no USB controller (no PCIe controller answered)`.
+
+**A USB keyboard and mouse on the Pi** (PRD 0010) need no serial adapter at all, but
+the adapter shows what happened if they don't work. A good boot prints:
+
+```
+pcie: link up, gen 2 x1
+pcie: VL805 USB controller, firmware ........     (any number but 00000000)
+usb: controller 1106:3483 at 01:00.0, N ports
+usb: hub with 4 ports on port P                   (the Pi's own USB 2 hub)
+usb: keyboard on port P.S                         (behind it, in a USB-A socket)
+usb: keyboard and mouse on port P.T               (a mouse with a keyboard interface too)
+```
+
+`pcie: no link` or a firmware of `00000000` points at PCIe; a line about the device
+itself (`usb: device on port P.S: ...`) points at USB. `make image BOARD=rpi4
+USB_DEBUG=1` prints much more.
 Only `board/*.h` files may contain raw hardware addresses (PRD 0006 COM-4).
