@@ -9,7 +9,7 @@ when something goes wrong.
 | `main.c` | **Start here.** `kmain()`, the first C function, called by `cpu/boot.S`. |
 | `kernel.h` | Things the whole kernel uses: `kprintf()`, `panic()`, boot facts. |
 | `console.c` | `kprintf()` and `console_putc()`: every character goes to the serial port and the screen. Input comes from either the serial port or a USB keyboard (`console_getc()`, which sleeps between checks). |
-| `idle.c` | Sleeping while waiting (`cpu_idle()`), and the 10 ms tick that lets Ctrl+C stop a runaway program (M7). |
+| `idle.c` | Sleeping while waiting (`cpu_idle()`), and the 1 ms tick that lets Ctrl+C stop a runaway program (M7). |
 | `boot_info.c` | Checks and keeps the record the EFI loader passes in `x0` (the screen, PCIe, the GIC). |
 | `panic.c` | `panic()`: report an impossible situation and halt. |
 | `user_loader.c` | Copies the shell into user memory, starts it at EL0, restarts it after a fault or exit. |

@@ -611,7 +611,7 @@ now sends them to `park_core`, where they sleep with `wfi` for good.
 ### 3. Ctrl+C: the first real interrupt handler
 
 What if a program loops forever? Try `spin`. While a user program runs, its saved state
-(`SPSR`) leaves interrupts **unmasked**, and the timer ticks every 10 ms. Each tick jumps
+(`SPSR`) leaves interrupts **unmasked**, and the timer ticks every 1 ms. Each tick jumps
 through the vector table's "lower EL, IRQ" slot to `user_interrupt_entry`
 ([`cpu/usermode.S`](../cpu/usermode.S)): save every register, ask the GIC "which
 interrupt?" (`IAR`), tell it "done" (`EOIR`), look for Ctrl+C, set the next tick, and put

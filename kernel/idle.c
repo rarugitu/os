@@ -17,7 +17,7 @@
  * interrupt is all it takes, and a person can't type faster than 1 ms.
  *
  * Step two: while a user program runs, interrupts are not masked, and the
- * same timer ticks every 10 ms (USER_TICK_US). Each tick jumps to the vector
+ * same timer ticks every 1 ms (USER_TICK_US). Each tick jumps to the vector
  * table's "lower EL, IRQ" slot (cpu/vectors.S), which saves the program's
  * registers and calls handle_user_interrupt() below. That looks for Ctrl+C
  * and, if it's there, stops the program, like a fault does. So a program
@@ -39,7 +39,12 @@
 #include "drivers/timer.h"
 
 #define IDLE_TICK_US   1000  /* how long to sleep before looking again (0011 D2) */
-#define USER_TICK_US   10000 /* how often to look for Ctrl+C while a program runs */
+/* How often to look for Ctrl+C (and read the USB devices) while a program
+ * runs. As often as when idle: each tick reads one report per mouse, and
+ * Parallels' mouse queues every move as its own report, so a slower tick
+ * fell behind and the pointer lagged while `spin` ran. ~1,000 short
+ * interrupts a second cost a program well under 1% of the CPU. */
+#define USER_TICK_US   IDLE_TICK_US
 #define PERMILLE       1000
 
 #ifdef IDLE_DEBUG

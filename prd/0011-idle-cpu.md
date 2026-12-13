@@ -1,7 +1,8 @@
 # 0011 — An idle CPU: sleeping between key presses
 
 - Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI), in
-  Parallels (100% → 21–23%) and on a real Raspberry Pi 4 (`info`: 96.3% idle)
+  Parallels (100% → 21–23%, the pointer keeps up even during `spin`) and on a real Raspberry Pi 4 (`info`: 96.3% idle; Ctrl+C
+  stops `spin` from serial and from the USB keyboard)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
 - Last updated: 2026-12-13
@@ -109,7 +110,7 @@ console_getc()                    kernel/console.c
 
 | ID | Priority | Requirement |
 |----|----------|-------------|
-| BRK-1 | P1 | While a user program runs, the timer interrupt is unmasked (the program's `SPSR` has `I` clear) and ticks every 10 ms. The kernel's IRQ vector saves the program's registers, acknowledges the interrupt at the GIC (`IAR`/`EOIR`, or `ICC_IAR1_EL1`/`ICC_EOIR1_EL1`), and re-arms the timer. |
+| BRK-1 | P1 | While a user program runs, the timer interrupt is unmasked (the program's `SPSR` has `I` clear) and ticks every 1 ms, as when idle (10 ms at first: see "The tick's length" in the implementation notes). The kernel's IRQ vector saves the program's registers, acknowledges the interrupt at the GIC (`IAR`/`EOIR`, or `ICC_IAR1_EL1`/`ICC_EOIR1_EL1`), and re-arms the timer. |
 | BRK-2 | P1 | On each tick the kernel checks the UART and the USB keyboard for Ctrl+C (0x03). If it's there, the program ends with `[stopped by Ctrl+C]`, and the shell starts again, as after a fault (0005). Other keys stay queued for the program. |
 | BRK-3 | P1 | A new shell command `spin` loops forever, to try it. |
 | BRK-4 | P1 | Interrupts stay masked while the kernel runs (system calls, faults): the kernel is never interrupted, so none of its code has to be re-entrant. |
@@ -319,7 +320,7 @@ measurement, D2 (1 ms) was kept.
 7. **Sleeping** (IDLE-1, IDLE-2): `kernel/idle.c`, `cpu_idle()`: set the timer for 1 ms,
    `wfi`, count the ticks slept. `console_getc()` calls it between key checks. One
    difference from IDLE-1: instead of stopping the timer after `wfi`, it is set again for
-   the 10 ms user tick (step two), so the timer is always running when the kernel returns
+   the user tick (step two), so the timer is always running when the kernel returns
    to the program. Interrupts stay masked in the kernel, so no handler runs; `wfi` just
    returns.
 8. **The `mouse` command** (IDLE-3): it asks the kernel for the pointer in a loop, so
@@ -366,13 +367,21 @@ measurement, D2 (1 ms) was kept.
   restoring with system calls (`SAVE_USER_FRAME`, `return_to_user`).
   `handle_user_interrupt()` (`kernel/idle.c`) acknowledges (`GICC_IAR`/`ICC_IAR1_EL1`),
   ends the interrupt (`EOIR`) *before* anything else (the shell may restart), and re-arms
-  the 10 ms tick.
+  the tick.
 - **Finding Ctrl+C without losing keys** (BRK-2): `kernel/console.c` got a 64-key queue.
   On each tick `console_take_ctrl_c()` moves everything typed (UART and USB keyboard)
   into it and takes out only Ctrl+C; the other keys wait for the program. `tests/stop.txt`
   checks this: `echo kept` typed during `spin` runs in the restarted shell.
   `[stopped by Ctrl+C]` comes from `user_program_stopped()` (`kernel/user_loader.c`).
 - **`spin`** (BRK-3) is in `user/commands.c`.
+- **The tick's length** (BRK-1): first 10 ms, since Ctrl+C needs no more. But the tick is
+  also the only time the kernel reads the USB devices while a program runs, and each read
+  takes one report per mouse (the controller holds one at a time). Parallels' mouse
+  queues every move as its own report, so at 100 reads a second the queue grew, and the
+  pointer lagged far behind the hand while `spin` ran. Now it ticks every 1 ms, like
+  `cpu_idle()` (`USER_TICK_US` = `IDLE_TICK_US`): about 1,000 short interrupts a second,
+  well under 1% of a running program's time. A real mouse sums its moves while it waits,
+  so on a Pi the slower tick only made the pointer jerkier.
 
 ### Tests
 
@@ -393,9 +402,11 @@ measurement, D2 (1 ms) was kept.
 
 - [x] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
   GICv3, distributor at 0x0201_0000, found by `find_gic()` (no probe change needed).
-- [ ] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
+- [x] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
   Activity Monitor). Also that keys and the pointer are as responsive as before.
-  CPU: 100% → 21–23% (Parallels' window); responsiveness still to confirm.
+  CPU: 100% → 21–23% (Parallels' window). Keys and the pointer feel as before at the
+  prompt; during `spin` the pointer lagged badly with the 10 ms tick, so the tick is now
+  1 ms (step two), and with it the pointer keeps up during `spin` too.
 - [x] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
   leaves the GIC usable from EL1 for non-secure interrupts.
   Yes: the real Pi 4 sleeps through the GIC-400 at 0xFF84_1000, from EL1 after the
@@ -408,6 +419,10 @@ measurement, D2 (1 ms) was kept.
   Moot: `cpu/boot.S` sets it to 0 itself, and the timer wakes the Pi as it should.
 - [x] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses: yes, and the
   timer's interrupt arrives there (`GIC: v2 at 0xff841000`, `tests/idle.txt`).
+- [x] V7: Step two on a real Pi 4: Ctrl+C stops `spin` (BRK-1 to BRK-3), from the serial
+  port and from the USB keyboard, with `[stopped by Ctrl+C]` and the shell back. Keys
+  typed during `spin` are kept: `echo kept` waits at the new prompt. The boot line
+  `GIC: v2 at 0xff841000` and `info`'s idle figure show up as in QEMU.
 
 ## References
 
@@ -440,3 +455,9 @@ measurement, D2 (1 ms) was kept.
   is Parallels' cost per wake-up; D2's 1 ms tick kept after that measurement.
 - 2026-12-13: Checked on a real Raspberry Pi 4: the GIC-400 works from EL1, `info` shows
   96.3% idle (V3, V5).
+- 2026-12-13: Checked step two on the real Pi 4: Ctrl+C stops `spin` from serial and from
+  the USB keyboard, and keys typed meanwhile are kept (V7).
+- 2026-12-13: The user tick is now 1 ms, like the idle one: at 10 ms the pointer lagged in
+  Parallels while `spin` ran (V2; implementation notes, step two).
+- 2026-12-13: Checked in Parallels with the 1 ms user tick: the pointer keeps up during
+  `spin`, and Ctrl+C still stops it (V2). Every verification task is now checked.
