@@ -20,11 +20,13 @@
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
-#                                (also noscreen, baddesc, lostreport: see the test target)
+#                                (also noscreen, baddesc, lostreport, hidparse: see the test target)
 #                             (noscreen, Pi only: the GPU refuses a screen)
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
 #   LOADER_DEBUG=1            the EFI loader runs efi/probe.c first: it reports the
 #                             ACPI tables, screen modes, PCI and USB devices
+#   USB_DEBUG=1               the kernel prints what USB devices say: descriptors,
+#                             port changes and every report (make parallels USB_DEBUG=1)
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -155,6 +157,9 @@ endif
 ifneq ($(TEST_SYSCALLS),)
   CFLAGS += -DTEST_SYSCALLS
 endif
+ifneq ($(USB_DEBUG),)
+  CFLAGS += -DUSB_DEBUG
+endif
 
 # Linker flags shared by the kernel and the shell.
 LDFLAGS_COMMON := -nostdlib --gc-sections -z max-page-size=4096
@@ -199,6 +204,10 @@ KERNEL_SRCS := \
 	lib/string.c \
 	lib/font.c \
 	$(BOARD_SRCS)
+# The report descriptor parser's test (tests/hidparse.c) is test-only code.
+ifeq ($(KERNEL_TEST),hidparse)
+  KERNEL_SRCS += tests/hidparse.c
+endif
 
 # The shell: a separate program (runs at EL0). lib/ is compiled for both.
 USER_SRCS := \
@@ -251,7 +260,16 @@ all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 # Compile one C file. -MMD writes a .d file listing the headers it used, so
 # changing a header rebuilds everything that includes it. Kernel and shell
 # use the same flags; only the output directory differs.
-$(BUILD)/kernel-side/%.o: %.c Makefile
+# USB_DEBUG builds into the same folder (so `make parallels USB_DEBUG=1` boots
+# it), so like LOADER_DEBUG below, its value is kept in a file that the
+# kernel's files depend on: switching it rebuilds them.
+KERNEL_SETTINGS := $(BUILD)/kernel-side/settings.txt
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+  $(shell mkdir -p $(BUILD)/kernel-side && echo 'USB_DEBUG=$(USB_DEBUG)' | \
+          cmp -s - $(KERNEL_SETTINGS) || echo 'USB_DEBUG=$(USB_DEBUG)' > $(KERNEL_SETTINGS))
+endif
+
+$(BUILD)/kernel-side/%.o: %.c Makefile $(KERNEL_SETTINGS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
@@ -260,7 +278,7 @@ $(BUILD)/user-side/%.o: %.c Makefile
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
 # Assemble one .S file (capital S: it goes through the C preprocessor first).
-$(BUILD)/kernel-side/%.o: %.S Makefile
+$(BUILD)/kernel-side/%.o: %.S Makefile $(KERNEL_SETTINGS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
@@ -465,6 +483,8 @@ ifeq ($(BOARD),qemu-virt)
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,,$(QEMU_IMAGE))" tests/usb_none.txt tests/usb_hotplug.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd,$(BASE_BUILD)-test-baddesc/$(IMAGE_NAME))" \
 		tests/usb_baddesc.txt
+	$(MAKE) --no-print-directory KERNEL_TEST=hidparse all
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-hidparse/$(IMAGE_NAME)" tests/hidparse.txt
 	$(MAKE) --no-print-directory KERNEL_TEST=lostreport all
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-mouse,$(BASE_BUILD)-test-lostreport/$(IMAGE_NAME))" \
 		tests/usb_lostreport.txt

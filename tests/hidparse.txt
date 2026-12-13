@@ -1,0 +1,19 @@
+# hidparse.txt — Parallels' pointer, from its recorded descriptors (PRD 0010 TST-28, HID-8)
+# A KERNEL_TEST=hidparse kernel reads the report descriptors Parallels'
+# devices sent (recorded with USB_DEBUG=1) and feeds the parser reports.
+# The pointer has two interfaces: absolute (report ID 1) and relative (ID 2).
+< ^hidparse: absolute: report ID 1, absolute, X at bit 16 \(16 bits\), Y at bit 32 \(16 bits\), buttons at bits 8 9 10$
+< ^hidparse: relative: report ID 2, relative, X at bit 16 \(16 bits\), Y at bit 32 \(16 bits\), buttons at bits 8 9 10$
+# the keyboard's second interface (media keys, power) isn't a pointer
+< ^hidparse: keyboard: not a pointer$
+# a recorded absolute report: 0x7f10 of 32767 across, 0x0bea down (no screen: 1024x768)
+< ^hidparse: pointer at 1016,71 buttons 0$
+# relative: right 5, up 3, left button held
+< ^hidparse: pointer at 1021,68 buttons 1$
+# relative: left 2000, stopped at the edge
+< ^hidparse: pointer at 0,68 buttons 0$
+# a report with another ID (a feature report) changes nothing
+< ^hidparse: pointer at 0,68 buttons 0$
+< ^> $
+> poweroff
+= 0
