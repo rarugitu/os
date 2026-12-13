@@ -1,7 +1,7 @@
 # 0011 — An idle CPU: sleeping between key presses
 
 - Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI), in
-  Parallels (100% → 21–23%) and on a real Raspberry Pi 4 (`info`: 96.3% idle; Ctrl+C
+  Parallels (100% → 21–23%, the pointer keeps up even during `spin`) and on a real Raspberry Pi 4 (`info`: 96.3% idle; Ctrl+C
   stops `spin` from serial and from the USB keyboard)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
@@ -402,11 +402,11 @@ measurement, D2 (1 ms) was kept.
 
 - [x] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
   GICv3, distributor at 0x0201_0000, found by `find_gic()` (no probe change needed).
-- [ ] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
+- [x] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
   Activity Monitor). Also that keys and the pointer are as responsive as before.
   CPU: 100% → 21–23% (Parallels' window). Keys and the pointer feel as before at the
   prompt; during `spin` the pointer lagged badly with the 10 ms tick, so the tick is now
-  1 ms (step two). Still to confirm: no lag during `spin` with 1 ms.
+  1 ms (step two), and with it the pointer keeps up during `spin` too.
 - [x] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
   leaves the GIC usable from EL1 for non-secure interrupts.
   Yes: the real Pi 4 sleeps through the GIC-400 at 0xFF84_1000, from EL1 after the
@@ -459,3 +459,5 @@ measurement, D2 (1 ms) was kept.
   the USB keyboard, and keys typed meanwhile are kept (V7).
 - 2026-12-13: The user tick is now 1 ms, like the idle one: at 10 ms the pointer lagged in
   Parallels while `spin` ran (V2; implementation notes, step two).
+- 2026-12-13: Checked in Parallels with the 1 ms user tick: the pointer keeps up during
+  `spin`, and Ctrl+C still stops it (V2). Every verification task is now checked.
