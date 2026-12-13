@@ -128,11 +128,7 @@ int uart_try_getc(void)
     return (int)(*uart_register(UART_DR) & 0xff);
 }
 
-int uart_getc(void)
+int uart_has_input(void)
 {
-    int c;
-    while ((c = uart_try_getc()) < 0) {
-        /* nothing received yet: keep waiting */
-    }
-    return c;
+    return !(*uart_register(UART_FR) & UART_FR_RXFE);
 }

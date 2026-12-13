@@ -23,6 +23,14 @@
  * On screens wider than 2,000 pixels, each font pixel becomes a 2x2 block,
  * so the text stays readable (D2).
  *
+ * The mouse pointer (PRD 0010 HID-4) is a hand, pointing with its index
+ * finger, drawn on top of the text. The fingertip is the "hot spot": the
+ * pixel the pointer's position means, so the picture starts a little to the
+ * left of and above it, and is clipped where it leaves the screen.
+ * To move it, we redraw the grid cells it covered (from the grid, again
+ * never reading the framebuffer), then draw it at its new place. Text drawn
+ * under it would cover it, so screen_putc draws it again at the end.
+ *
  * Read next: kernel/console.c, which sends every character here.
  */
 #include <stdint.h>
@@ -47,6 +55,34 @@
 #define RED_SHIFT      16
 #define BLUE_MASK      0xff
 #define GREEN_MASK     0xff00
+#define RGB_WHITE      0xffffff
+#define POINTER_WIDTH  16
+#define POINTER_HEIGHT 19
+#define HOT_SPOT_X     5 /* the index fingertip, in the picture below */
+#define HOT_SPOT_Y     0
+
+/* The hand: X black edge, O white inside, . see-through. */
+static const char *const hand[POINTER_HEIGHT] = {
+    ".....XX.........", /* the index finger, pointing up */
+    "....XOOX........",
+    "....XOOX........",
+    "....XOOX........",
+    "....XOOX........",
+    "....XOOXXX......", /* the middle finger, */
+    "....XOOXOOXXX...", /* the ring finger, */
+    "....XOOXOOXOOXX.", /* and the little finger, all curled */
+    ".XX.XOOXOOXOOXOX", /* the thumb */
+    "XOOXXOOOOOOOOXOX",
+    "XOOOXOOOOOOOOOOX",
+    ".XOOXOOOOOOOOOOX",
+    "..XOOOOOOOOOOOOX",
+    "..XOOOOOOOOOOOX.",
+    "...XOOOOOOOOOOX.",
+    "...XOOOOOOOOOX..",
+    "....XOOOOOOOOX..",
+    "....XOOOOOOOOX..",
+    "....XXXXXXXXXX..", /* the wrist */
+};
 
 /* One cell of the grid: what's drawn there. */
 struct cell {
@@ -65,6 +101,8 @@ static uint32_t paper;      /* pixel value of the background */
 static const char *problem; /* why there's no screen, if there isn't */
 static int ready;           /* 1 once we have a screen */
 static int busy;            /* 1 while drawing (see screen_putc) */
+static int pointer_shown;   /* is the hand on the screen, and where its */
+static int pointer_x, pointer_y; /* picture's top left corner is (may be < 0) */
 
 /* Turn 0xRRGGBB into this framebuffer's pixel format. */
 static uint32_t pixel_value(uint32_t rgb)
@@ -101,6 +139,53 @@ static void draw_cursor(int visible)
 {
     if (column < columns) {
         draw_cell(column, row, visible);
+    }
+}
+
+/* The screen's pixel (x, y) if it exists: 0 if it's off the screen. */
+static uint32_t *pixel_at(int x, int y)
+{
+    if (x < 0 || y < 0 || (uint32_t)x >= fb.width || (uint32_t)y >= fb.height) {
+        return 0;
+    }
+    return fb.pixels + (uint64_t)y * fb.pixels_per_line + (uint32_t)x;
+}
+
+/* Draw the hand at (pointer_x, pointer_y), clipped at the screen's edges. */
+static void draw_pointer(void)
+{
+    uint32_t white = pixel_value(RGB_WHITE);
+    for (int line = 0; line < POINTER_HEIGHT * (int)scale; line++) {
+        for (int i = 0; i < POINTER_WIDTH * (int)scale; i++) {
+            char dot = hand[line / (int)scale][i / (int)scale];
+            uint32_t *pixel = pixel_at(pointer_x + i, pointer_y + line);
+            if (dot != '.' && pixel) {
+                *pixel = dot == 'X' ? paper : white;
+            }
+        }
+    }
+}
+
+/* Take the hand away: redraw every grid cell it touched, and paint the
+ * margins (outside the grid, right and bottom) black again. */
+static void erase_pointer(void)
+{
+    int cell_width = FONT_WIDTH * (int)scale, cell_height = FONT_HEIGHT * (int)scale;
+    int left = pointer_x < 0 ? 0 : pointer_x, top = pointer_y < 0 ? 0 : pointer_y;
+    int right = pointer_x + POINTER_WIDTH * (int)scale; /* one past the last pixel */
+    int bottom = pointer_y + POINTER_HEIGHT * (int)scale;
+    for (int y = top; y < bottom; y++) {
+        for (int x = left; x < right; x++) {
+            uint32_t *pixel = pixel_at(x, y);
+            if (pixel && (x >= (int)columns * cell_width || y >= (int)rows * cell_height)) {
+                *pixel = paper;
+            }
+        }
+    }
+    for (int y = top / cell_height; y <= (bottom - 1) / cell_height && y < (int)rows; y++) {
+        for (int x = left / cell_width; x <= (right - 1) / cell_width && x < (int)columns; x++) {
+            draw_cell((uint32_t)x, (uint32_t)y, (uint32_t)x == column && (uint32_t)y == row);
+        }
     }
 }
 
@@ -210,6 +295,27 @@ void screen_putc(char c)
         break;
     }
     draw_cursor(1);
+    if (pointer_shown) {
+        draw_pointer(); /* the text may have been drawn over it */
+    }
+    busy = 0;
+}
+
+void screen_pointer(int x, int y, int visible)
+{
+    if (!ready || busy) {
+        return;
+    }
+    busy = 1;
+    if (pointer_shown) {
+        erase_pointer();
+    }
+    pointer_x = x - HOT_SPOT_X * (int)scale; /* so the fingertip is at (x, y) */
+    pointer_y = y - HOT_SPOT_Y * (int)scale;
+    pointer_shown = visible;
+    if (visible) {
+        draw_pointer();
+    }
     busy = 0;
 }
 

@@ -30,6 +30,7 @@ Case file format (one step per line)
                          are decoded first, and no Enter is added
     = N                  wait for QEMU to exit, and check its exit status is N
     ? REGEX              wait until REGEX appears on the guest's SCREEN (see below)
+    ! COMMAND            give QEMU's monitor a command (see below)
 
 The single space after the marker is only a separator: everything after it
 (including trailing spaces) is the TEXT or REGEX. A line containing only ">"
@@ -56,12 +57,31 @@ trailing spaces removed; `^` and `$` match at each row, and `\\Z` at the end
 of the bottom row. Unlike `<` steps, `?` steps always look at the screen as
 it is now, not "after the previous match".
 
+Controlling QEMU (`!` steps, PRD 0010 TST-18)
+---------------------------------------------
+A `!` step talks to QEMU itself, as if someone used the virtual machine's
+keyboard and mouse, or plugged a device in. Three forms:
+
+    ! sendkey a          a human monitor command (`sendkey`, `mouse_move`,
+                         `mouse_button`, `device_add`, `device_del`, ...);
+                         it fails if QEMU answers with any text (an error)
+    ! type echo hi       shorthand: press the keys for "echo hi", one by one
+                         (no Enter: add `! sendkey ret`)
+    ! {"execute": ...}   a raw QMP command, as JSON: for what the human
+                         monitor can't do, like moving a tablet to an
+                         absolute position (input-send-event)
+
+The monitor is QMP ("QEMU Machine Protocol"): one JSON message per line on a
+Unix socket. The runner adds the `-qmp unix:...` option when a case file has
+`?` or `!` steps. `?` steps take their screenshots through it too.
+
 Who calls it: the Makefile's `test` target, locally and in CI.
 Standard library only (PRD 0003 decision D1); works with `python3 -I`.
 """
 
 import argparse
 import codecs
+import json
 import os
 import re
 import selectors
@@ -86,6 +106,24 @@ KILL_GRACE_SECONDS = 2.0
 # `?` steps: how long to wait between two screenshots.
 SCREEN_POLL_SECONDS = 0.3
 
+# `! type`: how long each key is held down, and the pause between keys. The
+# guest polls its keyboard, so a key needs to be down long enough to be seen.
+KEY_HOLD_MS = 30
+KEY_PAUSE_SECONDS = 0.08
+
+# `! type`: the QEMU key name for each character that isn't a plain letter
+# or digit, and the characters typed with Shift held (US layout).
+KEY_NAMES = {
+    " ": "spc", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right",
+    "\\": "backslash", ";": "semicolon", "'": "apostrophe", "`": "grave_accent",
+    ",": "comma", ".": "dot", "/": "slash",
+}
+SHIFTED = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
+    "(": "9", ")": "0", "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\", ":": ";",
+    '"': "'", "~": "`", "<": ",", ">": ".", "?": "/",
+}
+
 
 class CaseError(Exception):
     """A step failed. The message explains what went wrong."""
@@ -97,7 +135,7 @@ class Step:
     def __init__(self, number, line_number, marker, argument, source):
         self.number = number  # 1 for the first step, 2 for the second, ...
         self.line_number = line_number  # where it is in the file, for messages
-        self.marker = marker  # one of '<', '>', '~', '=', '?'
+        self.marker = marker  # one of '<', '>', '~', '=', '?', '!'
         self.argument = argument  # the text after the marker, already prepared
         self.source = source  # the original line, for error messages
 
@@ -143,16 +181,41 @@ def parse_case_file(path):
             argument = to_bytes(rest + "\r", where)
         elif marker == "~":
             argument = decode_escapes(rest, where)
+        elif marker == "!":
+            if rest.startswith("{"):
+                try:
+                    argument = json.loads(rest)
+                except ValueError as err:
+                    raise CaseError(f"{where}: bad JSON: {err}")
+            elif rest.startswith("type "):
+                argument = [key_name(ch, where) for ch in rest[len("type "):]]
+            elif rest.strip():
+                argument = rest
+            else:
+                raise CaseError(f"{where}: '!' needs a monitor command")
         elif marker == "=":
             try:
                 argument = int(rest.strip())
             except ValueError:
                 raise CaseError(f"{where}: '=' needs a whole number, got {rest!r}")
         else:
-            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = ? or #)")
+            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = ? ! or #)")
 
         steps.append(Step(len(steps) + 1, line_number, marker, argument, line))
     return steps
+
+
+def key_name(ch, where):
+    """The `sendkey` name for typing one character, e.g. "a", "shift-a", "spc"."""
+    if ch in SHIFTED:
+        return "shift-" + key_name(SHIFTED[ch], where)
+    if ch.isascii() and ch.isupper():
+        return "shift-" + ch.lower()
+    if ch.isascii() and ch.isalnum():
+        return ch
+    if ch in KEY_NAMES:
+        return KEY_NAMES[ch]
+    raise CaseError(f"{where}: don't know which key types {ch!r}")
 
 
 def decode_escapes(text, where):
@@ -247,25 +310,24 @@ class Qemu:
 
 class Monitor:
     """
-    QEMU's human monitor ("HMP") on a Unix socket, used for screenshots.
-    We type a command, then read until the next "(qemu) " prompt, which
-    QEMU prints once the command has finished.
+    QEMU's control socket, speaking QMP: we send one JSON object per line,
+    and QEMU answers with {"return": ...} or {"error": ...}. It may also send
+    {"event": ...} lines at any moment (e.g. "the guest reset"): we skip them.
     """
 
-    PROMPT = b"(qemu) "
-
     def __init__(self, folder):
-        self.socket_path = os.path.join(folder, "monitor.sock")
+        self.socket_path = os.path.join(folder, "qmp.sock")
         self.screenshot_path = os.path.join(folder, "screen.ppm")
         self.connection = None
+        self.received = b""
 
     def qemu_options(self):
         """The QEMU options that create the socket (wait=off: don't wait for us)."""
-        return ["-monitor", f"unix:{self.socket_path},server=on,wait=off"]
+        return ["-qmp", f"unix:{self.socket_path},server=on,wait=off"]
 
-    def read_prompt(self, deadline):
-        received = b""
-        while not received.endswith(self.PROMPT):
+    def read_message(self, deadline):
+        """Read one JSON line from QEMU."""
+        while b"\n" not in self.received:
             self.connection.settimeout(max(0.01, deadline - time.monotonic()))
             try:
                 chunk = self.connection.recv(4096)
@@ -273,21 +335,55 @@ class Monitor:
                 raise CaseError("QEMU's monitor didn't answer")
             if not chunk:
                 raise CaseError("QEMU's monitor closed the connection")
-            received += chunk
+            self.received += chunk
+        line, self.received = self.received.split(b"\n", 1)
+        return json.loads(line)
 
-    def screen_lines(self, deadline):
-        """Take a screenshot and return the text on it."""
+    def execute(self, command, deadline):
+        """Send a QMP command (a dict) and return its answer's "return" value."""
         if self.connection is None:
             self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.connection.connect(self.socket_path)
-            self.read_prompt(deadline)  # the greeting ends with the first prompt
-        self.connection.sendall(f"screendump {self.screenshot_path}\n".encode())
-        self.read_prompt(deadline)
+            self.read_message(deadline)  # QEMU's greeting; then QMP wants this handshake:
+            self.execute({"execute": "qmp_capabilities"}, deadline)
+        self.connection.sendall(json.dumps(command).encode() + b"\n")
+        while True:
+            answer = self.read_message(deadline)
+            if "error" in answer:
+                raise CaseError(f"QEMU's monitor said: {answer['error'].get('desc', answer)}")
+            if "return" in answer:
+                return answer["return"]
+
+    def human(self, command_line, deadline):
+        """A human-monitor command, e.g. "sendkey a". Any answer text is an error."""
+        answer = self.execute({"execute": "human-monitor-command",
+                               "arguments": {"command-line": command_line}}, deadline)
+        if answer.strip():
+            raise CaseError(f"QEMU's monitor said: {answer.strip()}")
+
+    def screen_lines(self, deadline):
+        """Take a screenshot and return the text on it."""
+        self.execute({"execute": "screendump", "arguments": {"filename": self.screenshot_path}},
+                     deadline)
         return screen_text.screen_lines(self.screenshot_path)
 
     def close(self):
         if self.connection is not None:
             self.connection.close()
+
+
+def control_qemu(qemu, monitor, step, step_timeout, file_deadline):
+    """A `!` step: send a command to QEMU's monitor (see "Controlling QEMU" above)."""
+    deadline = min(time.monotonic() + step_timeout, file_deadline)
+    if isinstance(step.argument, dict):
+        monitor.execute(step.argument, deadline)
+    elif isinstance(step.argument, list):  # `! type TEXT`: one key at a time
+        for key in step.argument:
+            monitor.human(f"sendkey {key} {KEY_HOLD_MS}", deadline)
+            # Keep reading the serial output meanwhile, so QEMU never blocks on it.
+            qemu.read_some(time.monotonic() + KEY_PAUSE_SECONDS)
+    else:
+        monitor.human(step.argument, deadline)
 
 
 def wait_for_screen(qemu, monitor, step, step_timeout, file_deadline):
@@ -362,10 +458,10 @@ def run_case_file(path, command, args):
     except (CaseError, OSError) as err:
         return False, str(err), None  # None: QEMU never ran, so there's no transcript
 
-    # `?` steps need QEMU's monitor, in a fresh temporary folder per case file.
-    folder = tempfile.TemporaryDirectory(prefix="heniek-screen-")
+    # `?` and `!` steps need QEMU's monitor, in a fresh temporary folder per case file.
+    folder = tempfile.TemporaryDirectory(prefix="heniek-qemu-")
     monitor = None
-    if any(step.marker == "?" for step in steps):
+    if any(step.marker in "?!" for step in steps):
         monitor = Monitor(folder.name)
         command = command + monitor.qemu_options()
 
@@ -389,8 +485,10 @@ def run_case_file(path, command, args):
                 wait_for_exit(qemu, step, args.step_timeout, file_deadline)
             elif step.marker == "?":
                 wait_for_screen(qemu, monitor, step, args.step_timeout, file_deadline)
+            elif step.marker == "!":
+                control_qemu(qemu, monitor, step, args.step_timeout, file_deadline)
         passed, message = True, f"({time.monotonic() - started:.1f} s)"
-    except (CaseError, OSError) as err:  # OSError: e.g. the monitor socket wasn't there
+    except (CaseError, OSError, ValueError) as err:  # OSError: no monitor socket; ValueError: bad JSON from it
         where = f"{path}:{current.line_number}: step {current.number} ({current.describe()})"
         passed, message = False, f"{where}: {err}"
     finally:

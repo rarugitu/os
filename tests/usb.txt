@@ -1,0 +1,47 @@
+# usb.txt — a USB keyboard and mouse on QEMU's xHCI controller (PRD 0010 TST-19)
+# QEMU: -device qemu-xhci -device usb-kbd -device usb-mouse. `!` steps use the
+# keyboard and the mouse through QEMU's monitor (tests/run.py).
+< ^Heniek \S+ \(EL1, timer \d+ Hz\)$
+< ^usb: controller 1b36:000d at 00:01\.0, 8 ports$
+< ^usb: keyboard on port \d+$
+< ^usb: mouse on port \d+$
+< ^> $
+
+# Typing on the USB keyboard reaches the shell (HID-1): letters, Shift, Enter
+! type echo Hi, USB!
+! sendkey ret
+< ^Hi, USB!$
+< ^> $
+
+# Backspace and Ctrl+C, through the shell's line editor
+! type echo oops
+! sendkey backspace
+! sendkey backspace
+! sendkey backspace
+! type k
+! sendkey ret
+< ^ok$
+! type this line is thrown away
+! sendkey ctrl-c
+< \^C\n> $
+
+# The mouse (HID-3, HID-5): no screen, so it starts in the middle of 1024x768
+> mouse
+< ^Move the mouse; press any key to stop\.$
+< ^x=512 y=384 buttons=---$
+! mouse_move 20 -10
+< ^x=532 y=374 buttons=---$
+! mouse_button 1
+< ^x=532 y=374 buttons=L--$
+! mouse_button 6
+< ^x=532 y=374 buttons=-MR$
+! mouse_button 0
+< ^x=532 y=374 buttons=---$
+# Any key stops it, and isn't left over for the shell: here a USB one
+! sendkey q
+< ^> $
+> echo still fine
+< ^still fine$
+
+> poweroff
+= 0

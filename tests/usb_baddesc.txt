@@ -1,0 +1,10 @@
+# usb_baddesc.txt — a device with a broken descriptor (PRD 0010 TST-22, USB-3)
+# A KERNEL_TEST=baddesc kernel corrupts each configuration descriptor right
+# after reading it: a record claims to be longer than what's left. The kernel
+# must turn the device away with a message, and carry on.
+< ^usb: device on port \d+: broken configuration descriptor$
+< ^> $
+> echo still here
+< ^still here$
+> poweroff
+= 0

@@ -1,0 +1,41 @@
+# usb_hotplug.txt — plugging devices in and out while the shell runs (PRD 0010 TST-23, USB-5)
+# QEMU: -device qemu-xhci,id=xhci with nothing on it at boot. The monitor
+# plugs devices in (device_add) and pulls them out (device_del).
+< ^usb: controller 1b36:000d at 00:01\.0, 8 ports$
+< ^usb: no devices$
+< ^> $
+
+# A keyboard arrives; typing on it works
+! device_add usb-kbd,id=k1
+< ^usb: keyboard on port (\d+)$
+! type echo new keyboard
+! sendkey ret
+< ^new keyboard$
+
+# A mouse arrives; `mouse` sees it
+! device_add usb-mouse,id=m1
+< ^usb: mouse on port \d+$
+> mouse
+< ^x=512 y=384 buttons=---$
+! mouse_move 5 5
+< ^x=517 y=389 buttons=---$
+~ q
+< ^> $
+
+# Both leave: their slots are given back, and `mouse` says there's none
+! device_del k1
+< ^usb: keyboard removed from port \d+$
+! device_del m1
+< ^usb: mouse removed from port \d+$
+> mouse
+< ^no mouse$
+
+# Plugged in again: set up from scratch, working as before
+! device_add usb-kbd,id=k2
+< ^usb: keyboard on port \d+$
+! type echo again
+! sendkey ret
+< ^again$
+
+> poweroff
+= 0

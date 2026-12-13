@@ -10,7 +10,8 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 
 > **Status:** milestones M1–M5 are implemented, and M6 is under way: the USB stick
 > image (PRD 0008) and the screen console (0009: HDMI on the Pi, the window in
-> Parallels) are done, and the USB keyboard and mouse (0010) are next. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
+> Parallels) are done, and so is the USB keyboard and mouse (0010) for Parallels and
+> QEMU; on the Pi it still needs PCIe and hubs. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
 > unprivileged user program that reaches the kernel only through system calls. The same
 > code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
 > Desktop VM (started by UEFI through a small EFI loader), where it has been run on an
@@ -162,7 +163,7 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0007 — Running under Parallels Desktop](prd/0007-parallels.md) (M5)
 - [0008 — Booting from a USB stick](prd/0008-usb-stick.md) (M6, draft)
 - [0009 — A console on the screen: HDMI on the Pi, the window in Parallels](prd/0009-hdmi-console.md) (M6)
-- [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6, draft)
+- [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6, part A: Parallels and QEMU)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License

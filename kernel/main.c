@@ -10,15 +10,16 @@
  *   2. read the EFI loader's boot info record, if it left one, and find the
  *      screen (drivers/screen.c): from here on, output appears on both,
  *   3. print a banner, and what screen we got,
- *   4. build the page tables and turn on the MMU (cpu/mmu.c), which
- *      separates kernel memory from user memory,
+ *   4. find the USB controller on PCI Express (drivers/usb.c), build the
+ *      page tables and turn on the MMU (cpu/mmu.c), which separates kernel
+ *      memory from user memory, then start USB: keyboards and mice,
  *   5. optionally run a crash test (KERNEL_TEST=..., for `make test`),
  *   6. load the shell into user memory and start it at EL0
  *      (kernel/user_loader.c). That never returns: from now on the kernel
  *      only runs when the shell makes a system call or breaks a rule.
  *
  * Read next: board/qemu-virt.c (board_init), drivers/uart.c, drivers/screen.c,
- *            cpu/mmu.c, then kernel/user_loader.c.
+ *            cpu/mmu.c, drivers/usb.c, then kernel/user_loader.c.
  */
 #include <stdint.h>
 
@@ -28,6 +29,7 @@
 #include "cpu/mmu.h"
 #include "kernel/user.h"
 #include "drivers/screen.h"
+#include "drivers/usb.h"
 
 /* Facts recorded at boot, used elsewhere (declared in kernel/kernel.h). */
 unsigned int kernel_boot_el;
@@ -100,10 +102,18 @@ void kmain(unsigned int boot_el, uint64_t boot_info_address)
     }
     screen_print_status();
 
+    /* Also before the MMU: PCI configuration space isn't mapped either. This
+     * adds the USB controller's registers to what the page tables will map. */
+    usb_find_controller();
+
     uint64_t framebuffer_base, framebuffer_size;
     screen_memory(&framebuffer_base, &framebuffer_size);
-    mmu_init(framebuffer_base, framebuffer_size);
+    if (framebuffer_size != 0) {
+        mmu_add_region(framebuffer_base, framebuffer_size, MMU_FRAMEBUFFER);
+    }
+    mmu_init();
     kprintf("MMU on: kernel memory is protected from user programs.\n");
+    usb_init();
 
     run_kernel_test();
 

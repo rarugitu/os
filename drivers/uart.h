@@ -17,10 +17,10 @@ void uart_putc(char c);
 /* Send a whole C string. */
 void uart_puts(const char *s);
 
-/* Wait until a byte arrives, then return it (0..255). */
-int uart_getc(void);
-
 /* Return a byte if one has already arrived, otherwise -1 without waiting (UART-6). */
 int uart_try_getc(void);
+
+/* Has a byte arrived? (It stays there for uart_try_getc.) */
+int uart_has_input(void);
 
 #endif /* DRIVERS_UART_H */

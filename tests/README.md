@@ -27,6 +27,12 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 | `efi_screen.txt` | the same, with a display (`-device ramfb`) | the screen through GOP and the boot info record, as in Parallels (M6) |
 | `screen.txt` | normal, Pi only | the HDMI screen: banner, echo, fault reports, scrolling (M6) |
 | `noscreen.txt` | `KERNEL_TEST=noscreen`, Pi only | the GPU refuses a screen: "Screen: none", the serial shell still works (M6) |
+| `usb.txt` | normal, with `qemu-xhci`, `usb-kbd` and `usb-mouse` | typing on a USB keyboard, the line editor, the `mouse` command (M6) |
+| `usb_none.txt` | normal, `qemu-xhci` with nothing plugged in | "usb: no devices", `mouse` says "no mouse" (M6) |
+| `usb_nocontroller.txt` | normal, no USB controller | "usb: no USB controller" (M6) |
+| `usb_hotplug.txt` | normal, `qemu-xhci`; the test plugs devices in and out | keyboards and mice arriving and leaving while the shell runs (M6) |
+| `usb_baddesc.txt` | `KERNEL_TEST=baddesc`, with `usb-kbd` | a device with a broken descriptor is turned away safely (M6) |
+| `efi_usb.txt` | inside the EFI loader, with ramfb, `qemu-xhci`, a keyboard, a tablet and a USB stick | USB through UEFI, as in Parallels: the absolute pointer, a SuperSpeed device (M6) |
 
 Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
 (add `--verbose` to see each step). `make test` passes the right QEMU command for you.
@@ -39,10 +45,17 @@ Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
     ~ TEXT               type TEXT exactly, after decoding escapes like \x7f \x03 \r \\
     = N                  wait for QEMU to exit and check that its exit status is N
     ? REGEX              wait until REGEX appears on the guest's screen (QEMU screenshots)
+    ! COMMAND            control QEMU: a monitor command, `type TEXT`, or raw QMP JSON
 
 Regexes use Python's `re.MULTILINE`, and `\r` is removed from the output first, so
 `^` and `$` match line starts and ends. A whole file must finish within 30 s.
 End each file with `> poweroff` and `= 0`, so a hang counts as a failure (TST-5).
+
+`!` steps use the virtual machine's USB keyboard and mouse, or plug devices in (PRD 0010
+TST-18). `! sendkey ret` presses Enter, `! type echo hi` presses the keys for "echo hi",
+`! mouse_move 20 -10` moves the mouse, `! device_add usb-kbd,id=k1` plugs in a keyboard.
+A line starting with `{` is sent as it is, as QMP JSON: `input-send-event` moves a tablet
+to an absolute position. A human-monitor command that answers with any text fails the step.
 
 `?` steps read the screen instead of the serial port: the runner opens QEMU's monitor,
 takes a screenshot, and turns it into text with `tools/screen_text.py`, one line per row

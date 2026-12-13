@@ -1,0 +1,11 @@
+# usb_none.txt — a USB controller with nothing plugged in (PRD 0010 TST-21)
+# QEMU: -device qemu-xhci only. The shell works over the serial port.
+< ^usb: controller 1b36:000d at 00:01\.0, 8 ports$
+< ^usb: no devices$
+< ^> $
+> mouse
+< ^no mouse$
+> echo serial only
+< ^serial only$
+> poweroff
+= 0

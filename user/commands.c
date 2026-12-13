@@ -225,6 +225,39 @@ static int command_fault(int argc, char **argv)
     return 1;
 }
 
+/*
+ * mouse: show where the pointer is and which buttons are held, every time
+ * that changes, until a key is pressed (PRD 0010 HID-5). The kernel reads the
+ * USB mouse or tablet; we only ask it, over and over.
+ */
+#define BUTTON_LEFT   1
+#define BUTTON_RIGHT  2
+#define BUTTON_MIDDLE 4
+
+static int command_mouse(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct mouse_state now, shown = {-1, -1, 0, 0, 0};
+    if (sys_mouse(&now) != 0 || !now.present) {
+        printf("no mouse\n");
+        return 1;
+    }
+    printf("Move the mouse; press any key to stop.\n");
+    while (!now.key_waiting) {
+        if (now.x != shown.x || now.y != shown.y || now.buttons != shown.buttons) {
+            printf("x=%d y=%d buttons=%c%c%c\n", (int)now.x, (int)now.y,
+                   now.buttons & BUTTON_LEFT ? 'L' : '-', now.buttons & BUTTON_MIDDLE ? 'M' : '-',
+                   now.buttons & BUTTON_RIGHT ? 'R' : '-');
+            shown = now;
+        }
+        sys_mouse(&now);
+    }
+    char key;
+    sys_read(&key, 1); /* the key that stopped us: don't leave it for the shell */
+    return 0;
+}
+
 #ifdef TEST_SYSCALLS
 /*
  * sctest: call the kernel with bad arguments on purpose and print what it
@@ -285,6 +318,7 @@ const struct command commands[] = {
     {"info", "info", "CPU and system information", command_info},
     {"peek", "peek ADDR [N]", "hexdump N bytes (default 64) at ADDR", command_peek},
     {"fault", "fault KIND", "break a rule: kread kwrite kexec priv dev", command_fault},
+    {"mouse", "mouse", "show the mouse pointer and buttons, until a key", command_mouse},
 #ifdef TEST_SYSCALLS
     {"sctest", "sctest", "test the kernel's system-call checks", command_sctest},
 #endif
