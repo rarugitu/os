@@ -1,7 +1,8 @@
 # 0011 — An idle CPU: sleeping between key presses
 
 - Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI), in
-  Parallels (100% → 21–23%) and on a real Raspberry Pi 4 (`info`: 96.3% idle)
+  Parallels (100% → 21–23%) and on a real Raspberry Pi 4 (`info`: 96.3% idle; Ctrl+C
+  stops `spin` from serial and from the USB keyboard)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
 - Last updated: 2026-12-13
@@ -408,6 +409,10 @@ measurement, D2 (1 ms) was kept.
   Moot: `cpu/boot.S` sets it to 0 itself, and the timer wakes the Pi as it should.
 - [x] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses: yes, and the
   timer's interrupt arrives there (`GIC: v2 at 0xff841000`, `tests/idle.txt`).
+- [x] V7: Step two on a real Pi 4: Ctrl+C stops `spin` (BRK-1 to BRK-3), from the serial
+  port and from the USB keyboard, with `[stopped by Ctrl+C]` and the shell back. Keys
+  typed during `spin` are kept: `echo kept` waits at the new prompt. The boot line
+  `GIC: v2 at 0xff841000` and `info`'s idle figure show up as in QEMU.
 
 ## References
 
@@ -440,3 +445,5 @@ measurement, D2 (1 ms) was kept.
   is Parallels' cost per wake-up; D2's 1 ms tick kept after that measurement.
 - 2026-12-13: Checked on a real Raspberry Pi 4: the GIC-400 works from EL1, `info` shows
   96.3% idle (V3, V5).
+- 2026-12-13: Checked step two on the real Pi 4: Ctrl+C stops `spin` from serial and from
+  the USB keyboard, and keys typed meanwhile are kept (V7).
