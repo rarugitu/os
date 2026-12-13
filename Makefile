@@ -97,12 +97,12 @@ EFI_TARGET    := aarch64-unknown-uefi
 
 # Flags shared by all three programs:
 #   --edition 2024     the version of the Rust language we write
-#   -C opt-level=s     optimize, preferring small code
+#   -C opt-level=z     optimize for the smallest code (the size budget)
 #   -C panic=abort     a panic stops (calls our panic handler); no unwinding
 #   -C lto, codegen-units=1   optimize the whole program at once: smaller
 #   -C debuginfo=2     debug information for gdb (not part of the flat image)
 #   -D warnings        a warning fails the build, like -Werror in C
-RUSTFLAGS := --edition 2024 -C opt-level=s -C panic=abort -C lto -C codegen-units=1 \
+RUSTFLAGS := --edition 2024 -C opt-level=z -C panic=abort -C lto -C codegen-units=1 \
              -C debuginfo=2 -D warnings
 # The kernel and the shell are linked at fixed addresses (no position-
 # independent code), with our own linker scripts.

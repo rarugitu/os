@@ -10,9 +10,8 @@ that are easy to forget. This script checks them automatically:
     COM-1  Every source file starts with a header comment of at least 3 lines
            that explains what the file is for.
     COM-4  No "magic numbers": a hex literal with 3 or more digits (like
-           0x09000000) must get a name with `#define` / `.equ` / `.set`.
-           Raw addresses are fine in board/*.h (that's where they belong)
-           and in linker scripts (*.ld).
+           0x0900_0000) must get a name with `const` (Rust). Raw addresses
+           are fine in linker scripts (*.ld), where the memory map lives.
     LAY-1  No file is nested more than one directory deep (a/b.c is fine,
            a/b/c.c is not). .github/ is exempt: GitHub needs .github/workflows/.
     LAY-2  Each code directory has a README.md saying what lives there.
@@ -45,22 +44,30 @@ CODE_DIRECTORIES = ["cpu", "board", "drivers", "kernel", "lib", "user", "efi"]
 ROOT_SOURCE_FILES = ["linker.ld"]
 
 # The kinds of files that count as source code.
-SOURCE_SUFFIXES = (".c", ".h", ".S", ".ld")
+SOURCE_SUFFIXES = (".rs", ".ld")
+
+# A Rust character literal: 'a', '\n', '\x1b', '\u{1F600}'. A ' that doesn't
+# start one is a lifetime, like 'static or 'a, which is ordinary code.
+CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'])'")
 
 # COM-1: how many lines the header comment needs, at least.
 MIN_HEADER_LINES = 3
 
 # COM-4: a hex number with three or more digits, e.g. 0x100 or 0x0900_0000.
+# (Rust allows `_` between digits, to make long numbers easier to read.)
 # `\b` (a "word boundary") stops us matching the middle of a name like abc0x123.
 LONG_HEX_LITERAL = re.compile(r"\b0[xX][0-9a-fA-F_]{3,}")
 
 # COM-4: lines that GIVE a number its name are allowed to contain it.
-NAMING_LINE = re.compile(r"#\s*define\b|\.equ\b|\.set\b")
+# In Rust that is a `const` (or `static`) item: `const UART_BASE: u64 = 0x0900_0000;`,
+# or an assembly operand named in asm!/global_asm!: `stack_size = const 0x1000`.
+NAMING_LINE = re.compile(r"^\s*(pub(\([\w:]+\))?\s+)?(const|static)\s+\w+\s*:|\b\w+\s*=\s*const\b")
 
 # LAY-1: directories the depth check doesn't look inside. .git and build hold
 # generated files; .github must be nested because GitHub requires it;
-# __pycache__ is created by Python itself, never by us.
-DEPTH_CHECK_SKIPS = {".git", "build", ".github", "__pycache__"}
+# __pycache__ is created by Python itself, and .claude by Claude Code (its
+# settings, and copies of the repository for parallel work), never by us.
+DEPTH_CHECK_SKIPS = {".git", "build", ".github", "__pycache__", ".claude"}
 
 
 def strip_comments_and_strings(text):
@@ -90,7 +97,7 @@ def strip_comments_and_strings(text):
                 i += 2
             elif line.startswith("//", i):
                 break  # the rest of the line is a comment
-            elif line[i] in "\"'":
+            elif line[i] == '"' or CHAR_LITERAL.match(line, i):
                 # Skip a string or character literal, keeping just its quotes.
                 quote = line[i]
                 i += 1
@@ -148,15 +155,13 @@ def check_magic_numbers(path, text, problems):
     folder, name = os.path.split(os.path.normpath(path))
     if name.endswith(".ld"):
         return  # linker scripts are where the memory map's addresses live
-    if folder == "board" and name.endswith(".h"):
-        return  # board headers are where raw addresses belong
     for number, code in enumerate(strip_comments_and_strings(text), start=1):
         if NAMING_LINE.search(code):
             continue  # this line gives the number a name: exactly what we want
         for literal in LONG_HEX_LITERAL.findall(code):
             problems.append(
-                f"{path}:{number}: magic number {literal}; give it a name with #define "
-                f"(or .equ in assembly) and a comment saying what it means (COM-4)"
+                f"{path}:{number}: magic number {literal}; give it a name with `const` "
+                f"and a comment saying what it means (COM-4)"
             )
 
 

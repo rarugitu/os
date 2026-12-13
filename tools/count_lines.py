@@ -14,17 +14,19 @@ A line is classified as:
     comment  it has comment text but no code, e.g. `// explain why`
     blank    nothing but spaces
 
-C and GNU AArch64 assembly both use `/* ... */` (which may span many lines)
-and `// ...` (to the end of the line), so one simple scanner handles both.
-Text inside "string literals" is treated as code, so a `//` inside a string
-doesn't start a comment.
+Rust uses `// ...` (to the end of the line; `///` and `//!` are documentation
+comments, still comments) and `/* ... */` (which may span many lines); linker
+scripts use `/* ... */`, so one simple scanner handles both. Text inside
+"string literals" is treated as code, so a `//` inside a string doesn't start
+a comment. The assembly inside global_asm!() is in strings, so it counts as
+code, as it should.
 
 How it is used
 --------------
     python3 tools/count_lines.py --max 1000 cpu board drivers kernel lib user linker.ld
 
 Each PATH is a file, or a directory that is searched (recursively) for
-*.c, *.h, *.S and *.ld files. It prints a table per top-level directory and
+*.rs and *.ld files. It prints a table per top-level directory and
 exits with status 1 if the total number of code lines is above --max.
 
 Who calls it: the Makefile's `loc` target (PRD 0003), locally and in CI.
@@ -33,10 +35,15 @@ Standard library only; works with `python3 -I`.
 
 import argparse
 import os
+import re
 import sys
 
 # The kinds of files that count as Heniek source code.
-SOURCE_SUFFIXES = (".c", ".h", ".S", ".ld")
+SOURCE_SUFFIXES = (".rs", ".ld")
+
+# A Rust character literal: 'a', '\n', '\x1b', '\u{1F600}'. A ' that doesn't
+# start one is a lifetime, like 'static or 'a, which is ordinary code.
+CHAR_LITERAL = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'])'")
 
 # Directories we never look inside when scanning: version-control data and
 # build output (generated files aren't code anybody wrote).
@@ -72,7 +79,7 @@ def classify_lines(text):
             elif line.startswith("//", i):
                 has_comment = True
                 break  # a // comment runs to the end of the line
-            elif line[i] in "\"'":
+            elif line[i] == '"' or CHAR_LITERAL.match(line, i):
                 # A string or character literal: it's code, and anything that
                 # looks like a comment inside it isn't one. Skip to the
                 # matching quote (a backslash escapes the next character).

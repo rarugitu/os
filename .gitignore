@@ -1,3 +1,5 @@
 # Everything the Makefile builds goes here; never commit it.
 build/
 __pycache__/
+# Claude Code's temporary copies of the repository (git worktrees).
+.claude/worktrees/

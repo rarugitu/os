@@ -5,10 +5,11 @@
 # targets you can run on your own computer: build, lint, size, loc and test.
 # If any of them fails, the commit gets a red cross instead of a green tick.
 #
-# The job runs twice in parallel (a "matrix"): once with the LLVM toolchain
-# (clang + ld.lld, the default) and once with the GNU toolchain (gcc +
-# binutils), so the code keeps building with both (CI-2). A final job named
-# "ci" sums them up into the single check that `main` requires.
+# Heniek is written in Rust, built by `rustc` alone (no Cargo, PRD 0003 BLD-1):
+# rust-toolchain.toml names the compiler version and targets, and rustup
+# (already installed on GitHub's machines) downloads them on first use. A
+# final job named "ci" sums the result up into the single check that `main`
+# requires.
 #
 # On `main` only, a last job ("release") publishes what was just built and
 # tested as a GitHub release: ready-to-use files for Parallels, the Pi 4 (USB
@@ -33,25 +34,10 @@ defaults:
 
 jobs:
   build-test:
-    name: build-test (${{ matrix.toolchain }})
+    name: build-test
     runs-on: ubuntu-latest
-    # A safety net: CI should take about 2 minutes (CI-4), so 10 means "stuck".
-    timeout-minutes: 10
-
-    strategy:
-      # Let the other toolchain finish even if one fails: it helps to know
-      # whether a problem is toolchain-specific.
-      fail-fast: false
-      matrix:
-        toolchain: [llvm, gnu]
-        # `include` adds extra settings to the matching toolchain entry.
-        include:
-          - toolchain: llvm
-            make_args: ""  # the Makefile's defaults already mean LLVM
-            extra_packages: ""
-          - toolchain: gnu
-            make_args: "TOOLCHAIN=gnu CROSS=aarch64-linux-gnu-"
-            extra_packages: "gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu"
+    # A safety net: CI should take a few minutes (CI-4), so 15 means "stuck".
+    timeout-minutes: 15
 
     steps:
       # Get the code. fetch-depth 0 downloads the full history and tags, so
@@ -61,14 +47,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Install the compilers, QEMU and make from Ubuntu's own packages.
-      # --no-install-recommends skips optional extras, which saves time.
+      # Install QEMU, LLVM's object-file tools (llvm-objcopy, llvm-size) and
+      # make from Ubuntu's own packages. --no-install-recommends skips
+      # optional extras, which saves time. The Rust compiler brings its own
+      # linker (rust-lld), so no C compiler or linker is needed.
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld llvm qemu-system-arm qemu-efi-aarch64 make python3 \
-            fdisk dosfstools mtools ${{ matrix.extra_packages }}
+            llvm qemu-system-arm qemu-efi-aarch64 make python3 \
+            fdisk dosfstools mtools
+
+      # Install the Rust compiler and targets named in rust-toolchain.toml,
+      # and log their versions (CI-5).
+      - name: Install Rust
+        run: |
+          rustup toolchain install   # with no name: the one rust-toolchain.toml names
+          rustc --version
 
       # Log the exact QEMU version, so if a test suddenly breaks we can see
       # whether a QEMU upgrade on the runner is to blame (CI-5).
@@ -76,11 +71,11 @@ jobs:
         run: qemu-system-aarch64 --version
 
       - name: Build (make)
-        run: make ${{ matrix.make_args }}
+        run: make
 
       # Header comments, no magic numbers, shallow directories (PRD 0006).
       - name: Lint (make lint)
-        run: make ${{ matrix.make_args }} lint
+        run: make lint
 
       # Is the kernel image within the milestone's size budget? We also copy
       # the report into the job summary page, even if the check fails, so
@@ -88,11 +83,11 @@ jobs:
       - name: Size budget (make size)
         run: |
           set +e                       # don't stop at the first error: we want the summary either way
-          make ${{ matrix.make_args }} size > "$RUNNER_TEMP/size.txt" 2>&1
+          make size > "$RUNNER_TEMP/size.txt" 2>&1
           status=$?                    # remember whether `make size` passed
           cat "$RUNNER_TEMP/size.txt"  # show the report in the log too
           {
-            echo "### Kernel size (${{ matrix.toolchain }})"
+            echo "### Kernel size"
             echo '```'
             cat "$RUNNER_TEMP/size.txt"
             echo '```'
@@ -101,25 +96,25 @@ jobs:
 
       # Is the code within the milestone's line budget? Comments are free.
       - name: Line budget (make loc)
-        run: make ${{ matrix.make_args }} loc
+        run: make loc
 
       # Boot the kernel in QEMU and drive the shell from tests/*.txt.
       - name: Boot and shell tests (make test)
-        run: make ${{ matrix.make_args }} test
+        run: make test
 
       # The Raspberry Pi 4 board (PRD 0004): it must always build and fit
       # the budget. Its tests need QEMU's raspi4b machine (QEMU 9.0 or
       # newer). If the runner's QEMU is older, we say so and skip them.
       - name: Raspberry Pi 4 (build, size, test)
         run: |
-          make ${{ matrix.make_args }} BOARD=rpi4 size
+          make BOARD=rpi4 size
           if qemu-system-aarch64 -M help | grep -q '^raspi4b '; then
-            make ${{ matrix.make_args }} BOARD=rpi4 test
+            make BOARD=rpi4 test
             # The USB stick image (PRD 0008): checked with sfdisk, fsck.vfat
             # and mtools, and the kernel taken out of it must pass the tests.
-            make ${{ matrix.make_args }} BOARD=rpi4 image-check
+            make BOARD=rpi4 image-check
           else
-            make ${{ matrix.make_args }} BOARD=rpi4 image
+            make BOARD=rpi4 image
             echo "::notice::QEMU on this runner has no raspi4b machine; skipping the Pi tests"
           fi
 
@@ -127,12 +122,10 @@ jobs:
       # EFI loader must build and fit their budgets. (The loader itself is
       # tested by `make test` above, under QEMU with UEFI firmware.)
       - name: Parallels (build, size)
-        run: make ${{ matrix.make_args }} BOARD=parallels size
+        run: make BOARD=parallels size
 
       # Keep the built kernel so anyone can download and run it (CI-3).
-      # One copy is enough, so only the LLVM job uploads it.
       - name: Upload kernel
-        if: matrix.toolchain == 'llvm'
         uses: actions/upload-artifact@v6
         with:
           name: heniek-kernel
@@ -146,10 +139,8 @@ jobs:
           if-no-files-found: error
 
   # One summary check called "ci", which the branch rules for `main` require.
-  # The matrix above produces one check per toolchain ("build-test (llvm)",
-  # "build-test (gnu)"). This job waits for all of them and passes only if
-  # every one passed, so the branch rule doesn't need updating when the
-  # matrix changes.
+  # It waits for build-test and passes only if it passed, so the branch rule
+  # doesn't need updating when the jobs above change.
   ci:
     name: ci
     needs: build-test
