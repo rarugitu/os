@@ -16,7 +16,6 @@ it found in a boot info record (PRD 0009).
 | `handoff.rs` | Turning the MMU and caches off safely, then jumping to the kernel (assembly). |
 | `boot_info.rs` | The boot info record the loader leaves below the kernel (the screen's framebuffer, PCIe, the GIC), shared with `kernel/boot_info.rs`. |
 | `probe.rs` | Debug builds only (`LOADER_DEBUG=1`): a report of the ACPI tables, screen modes, PCI devices and USB ports. |
-| `boot_info.h` | The C version of `boot_info.rs`, kept while the kernel's C files are still here for reference. |
 
 How it's built: `make efi` runs `rustc --target aarch64-unknown-uefi` on `loader.rs`.
 For that target the compiler and its linker (`lld-link`) write the PE/COFF file UEFI
