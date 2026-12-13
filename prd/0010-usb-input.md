@@ -1,6 +1,6 @@
 # 0010 — USB keyboard and mouse
 
-- Status: Part A implemented (Parallels and QEMU); part B (the Pi's PCIe, hubs) to do
+- Status: Implemented for Parallels and QEMU, hubs included; the Pi's PCIe bring-up (PCI-2, PCI-3) to do
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), after 0009 (HDMI console)
 - Last updated: 2026-12-13
@@ -133,7 +133,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | USB-3 | P0 | Read the configuration descriptor (bounded, length-checked: a broken device can't make the kernel read past the buffer). Find a HID boot interface (class 3, subclass 1, protocol 1 keyboard / 2 mouse) or a hub (class 9). Set Configuration and configure its interrupt-IN endpoint. |
 | USB-4 | P0 | `drivers/usb_hub.c`: hub descriptor, port power, port reset, and port status for its downstream ports. Hubs nest up to two levels below the Pi's built-in hub (D4). Each hub's status endpoint is polled, so port changes behind it are noticed (USB-5). |
 | USB-5 | P0 | Hot-plug (D3): devices connected or removed after boot are noticed on the next poll. A removed keyboard or mouse frees its slot. |
-| USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 2 (via hub 1)`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
+| USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 1.2` (port 2 of the hub on port 1), `usb: hub with 4 ports on port 1`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
 
 | USB-7 | P0 | **Taking the controller from the firmware:** UEFI firmware uses the xHCI controller itself (for its own keyboard). Before resetting it, the driver follows the "USB legacy support" capability: it sets "OS owned" and waits (with a timeout) until the firmware clears "BIOS owned" (xHCI 1.2, section 4.22.1). This is needed on every UEFI machine, harmless elsewhere. |
 | USB-9 | P0 | **Failed reports** (added after the first Parallels run): a report that ends in an error prints `usb: tablet on port 1: a report failed (code N)` with the controller's completion code, and the endpoint is restarted (Reset or Stop Endpoint, then Set TR Dequeue Pointer). After three failures in a row the device is given up on, with a message. Before, the device went quiet without a word. |
@@ -268,6 +268,27 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   `usb.txt`, `usb_none.txt`, `usb_nocontroller.txt`, `usb_hotplug.txt`,
   `usb_baddesc.txt` and `efi_usb.txt` (TST-18, -19, -21, -22, -23, -25).
 
+## Implementation notes (M6, part 3b: hubs)
+
+- **Files:** hubs are in `drivers/usb.c` (USB-4), not a separate `usb_hub.c`: they reuse
+  enumeration, and the hub part is about 200 lines. `drivers/xhci.c` gained
+  `struct xhci_place` (controller port, route string, speed, TT slot and port) and
+  `xhci_set_hub()`, which puts "hub", its port count and TT think time in the slot context
+  with the status endpoint's Configure Endpoint.
+- **Names (USB-6):** a device's place is written the way Linux does, `port 5.1.3`, instead
+  of "(via hub 1)": the controller's port, then the hub port at each step down. A hub
+  says `usb: hub with 8 ports on port 5`.
+- **How it works:** a hub's ports are powered, then each is looked at once; later its
+  status endpoint's bitmap marks ports with news, and `usb_poll()` handles them (GET_STATUS,
+  clear C_PORT_CONNECTION, reset with SET_FEATURE(PORT_RESET) and wait for C_PORT_RESET,
+  10 ms recovery). A low- or full-speed device right behind a high-speed hub gets that hub
+  as its TT; behind a full-speed hub it keeps that hub's TT. Unplugging a hub removes
+  everything whose route starts with its own.
+- **Depth (D4):** a fourth hub in a chain prints `usb: hub too deep on port 5.1.1.2,
+  skipped`. USB 3 hubs (SuperSpeed) are reported as unsupported (class 9): their USB 2 side,
+  on the same socket, is used instead, which is enough for keyboards and mice.
+- **Tests:** `tests/usb_hub.txt` (TST-20, and the hub part of TST-23).
+
 ## Alternatives considered
 
 - **The USB-C port (DWC2 controller) instead of the VL805.** That needs no PCIe, but it's
@@ -308,8 +329,9 @@ None. Q1–Q3 became D2–D4.
   anyway is harmless.
 - [ ] V4: The slot-context fields for low/full-speed devices behind the high-speed hub (TT
   hub slot ID, TT port number, MTT). Test with a real keyboard behind the Pi's built-in hub.
-- [ ] V5: QEMU's `qemu-xhci` with `usb-hub`: QEMU's hub is full-speed, so it doesn't
-  exercise the transaction-translator path. Note that in the tests' README.
+- [x] V5: QEMU's `qemu-xhci` with `usb-hub`: QEMU's hub is full speed, so it doesn't
+  exercise the transaction-translator path. Noted in `tests/README.md`; the Pi tests it
+  (V4).
 - [ ] V6: How fast polling must be for no lost keys, and whether a busy shell command (a
   long `help`) can miss a key. (The event ring should queue them.)
 - [x] V7: The probe in Parallels (M5 Mac, 2026-12-13): ECAM at `0x0230_0000`, bus 0 only.
@@ -364,3 +386,5 @@ None. Q1–Q3 became D2–D4.
 - 2026-12-13: V8 answered with a `USB_DEBUG=1` build: Parallels' pointer has an absolute
   and a relative interface, and moves the relative one after a reboot. Both are used now
   (HID-8, TST-28).
+- 2026-12-13: Hubs (USB-4, TST-20): devices behind up to three hubs, hot-plug behind a hub,
+  names like `port 5.1.3` (USB-6). Only the Pi's PCIe bring-up (PCI-2, PCI-3) is left.

@@ -444,6 +444,11 @@ EFI_TIMEOUTS := --step-timeout 60 --file-timeout 120
 # USB (PRD 0010): QEMU's xHCI controller with these devices on it ($(1)), and
 # the kernel image ($(2)). The `!` steps of the case files type on the
 # keyboard and move the mouse through QEMU's monitor.
+# Hubs three deep with a keyboard at the bottom, and a mouse on the first one
+# (PRD 0010 TST-20). QEMU names hub ports "1.2": port 2 of the hub on port 1.
+USB_HUBS = -device usb-hub,bus=xhci.0,port=1 -device usb-hub,bus=xhci.0,port=1.1 \
+	-device usb-hub,bus=xhci.0,port=1.1.1 -device usb-kbd,bus=xhci.0,port=1.1.1.1 \
+	-device usb-mouse,bus=xhci.0,port=1.2
 USB_QEMU = $(QEMU) $(QEMU_COMMON) -display none -serial stdio -monitor none \
 	-device qemu-xhci,id=xhci $(1) -kernel $(2)
 # Through UEFI, like Parallels: a keyboard, a tablet (an absolute pointer) and
@@ -481,6 +486,7 @@ ifeq ($(BOARD),qemu-virt)
 	$(MAKE) --no-print-directory KERNEL_TEST=baddesc all
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd -device usb-mouse,$(QEMU_IMAGE))" tests/usb.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,,$(QEMU_IMAGE))" tests/usb_none.txt tests/usb_hotplug.txt
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,$(USB_HUBS),$(QEMU_IMAGE))" tests/usb_hub.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd,$(BASE_BUILD)-test-baddesc/$(IMAGE_NAME))" \
 		tests/usb_baddesc.txt
 	$(MAKE) --no-print-directory KERNEL_TEST=hidparse all

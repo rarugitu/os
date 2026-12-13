@@ -23,9 +23,19 @@
  * we give its slot back (USB-5). The controller queues events in memory, so
  * polling (no interrupts) never loses one, it only notices it a bit later.
  *
+ * Hubs (USB-4) are devices too, with ports of their own. We switch their
+ * ports on, and they tell us which port changed through their own
+ * interrupt endpoint (a bitmap: bit 3 = "something happened on port 3").
+ * For each, we ask the hub for that port's status, reset the port through
+ * the hub, and enumerate what's there just like above. A device behind
+ * hubs is named by the way down: "port 1.3.2" is port 2 of the hub on port
+ * 3 of the hub on the controller's port 1. On the Pi, every USB-A socket is
+ * behind such a hub.
+ *
  * Read next: drivers/hid.c, which turns reports into keys and pointer moves.
- * Reference: USB 2.0 specification, chapter 9 (requests and descriptors);
- *            USB 3.2, section 9.6.7 (SuperSpeed endpoint companion).
+ * Reference: USB 2.0 specification, chapter 9 (requests and descriptors) and
+ *            chapter 11 (hubs); USB 3.2, section 9.6.7 (SuperSpeed endpoint
+ *            companion).
  */
 #include <stdint.h>
 
@@ -33,6 +43,7 @@
 #include "drivers/hid.h"
 #include "drivers/pci.h"
 #include "drivers/xhci.h"
+#include "cpu/cpu.h"
 #include "cpu/mmu.h"
 #include "kernel/kernel.h"
 #include "lib/string.h"
@@ -70,6 +81,32 @@
 #define ENDPOINT_TYPE_MASK 3
 #define PACKET_SIZE_MASK   0x7ff
 
+/* Hubs (USB 2.0, chapter 11.24): class requests to the hub or one of its ports. */
+#define CLASS_HUB          9
+#define HUB_TO_HOST        0xa0 /* class request, device to host, to the hub */
+#define PORT_TO_HOST       0xa3 /* ...to one of its ports */
+#define TO_PORT            0x23 /* class request, host to device, to a port */
+#define GET_STATUS         0
+#define CLEAR_FEATURE      1
+#define SET_FEATURE        3
+#define DESCRIPTOR_HUB     0x29
+#define HUB_DESCRIPTOR_SIZE 7   /* up to the power-on time: all we read */
+#define FEATURE_RESET      4    /* port features (table 11-17) */
+#define FEATURE_POWER      8
+#define FEATURE_C_CONNECTION 16 /* "C_": clear the "it changed" bit */
+#define FEATURE_C_RESET    20
+#define STATUS_CONNECTED   (1u << 0) /* wPortStatus (table 11-21) */
+#define STATUS_ENABLED     (1u << 1)
+#define STATUS_LOW_SPEED   (1u << 9)
+#define STATUS_HIGH_SPEED  (1u << 10)
+#define CHANGE_CONNECTION  (1u << 0) /* wPortChange (table 11-22) */
+#define CHANGE_RESET       (1u << 4)
+#define MAX_HUB_PORTS      15   /* a hub port is 4 bits in a route string */
+#define HUBS_DEEP          3    /* hubs in a chain: the Pi's own, plus two (D4) */
+#define KIND_HUB           0x10 /* a channel that is a hub's "ports changed" endpoint */
+#define RESET_TRIES        50   /* 10 ms apart: a port reset takes 10-20 ms */
+#define RECOVERY_MS        10   /* after a reset, before talking to the device (TRSTRCY) */
+
 /* What we learned from a configuration descriptor: its HID interfaces with
  * an interrupt-IN endpoint (up to XHCI_CHANNELS), and the first one's class. */
 struct interface {
@@ -79,11 +116,16 @@ struct interface {
 };
 
 /* A device in use. Each HID interface we use is one "channel": Parallels'
- * pointer, for example, has an absolute one and a relative one. */
+ * pointer, for example, has an absolute one and a relative one. A hub's
+ * only channel is its "ports changed" endpoint. */
 static struct {
-    const char *name; /* "keyboard", "mouse", "tablet"; 0: slot not in use */
-    int port;
+    const char *name; /* "keyboard", "mouse", "tablet", "hub"; 0: slot not in use */
+    struct xhci_place place;
+    int depth;    /* how many hubs it's behind */
     int failures; /* reports failed in a row */
+    int hub_ports;        /* a hub: how many ports it has; 0: not a hub */
+    uint32_t hub_in_use;  /* its ports with something on them dealt with, one bit each */
+    uint32_t hub_changes; /* its ports with news */
     struct {
         int kind; /* HID_KEYBOARD, HID_MOUSE, HID_POINTER; 0: channel not used */
         int report_size;
@@ -98,6 +140,7 @@ static const char *controller_problem;
 static int port_count;
 static uint8_t port_in_use[MAX_PORTS + 1]; /* something on it was dealt with */
 static uint32_t pending_ports;             /* ports with news, one bit each */
+static uint32_t pending_hubs;              /* hubs (by slot) with ports with news */
 
 static uint32_t little16(const uint8_t *bytes)
 {
@@ -130,7 +173,8 @@ static int parse_configuration(const uint8_t *d, int total, struct interface *fo
         } else if (type == DESCRIPTOR_HID && length >= 9) {
             current.report_length = (int)little16(&d[i + 7]);
         } else if (type == DESCRIPTOR_ENDPOINT && length >= 7 && count < XHCI_CHANNELS &&
-                   current.class == CLASS_HID && !current.endpoint && (d[i + 2] & ENDPOINT_IN) &&
+                   (current.class == CLASS_HID || current.class == CLASS_HUB) &&
+                   !current.endpoint && (d[i + 2] & ENDPOINT_IN) &&
                    (d[i + 3] & ENDPOINT_TYPE_MASK) == ENDPOINT_INTERRUPT) {
             current.endpoint = d[i + 2] & ENDPOINT_NUMBER;
             current.max_packet = (int)(little16(&d[i + 4]) & PACKET_SIZE_MASK);
@@ -180,44 +224,94 @@ static void dump_report_descriptors(int slot, int port, const uint8_t *config, i
 }
 #endif
 
-/* Print why a device couldn't be set up, and return -1. */
-static int failed(int port, const char *what)
+/* Wait a little: for a hub port to reset, or its power to come on. */
+static void pause_ms(int ms)
 {
-    kprintf("usb: device on port %d: %s\n", port, what);
+    uint64_t end = read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * (uint64_t)ms / 1000;
+    while (read_sysreg(cntpct_el0) < end) {
+    }
+}
+
+/* A place as people read it: "5", or "1.3.2" behind hubs (the controller's
+ * port, then the hub port at each step down, the way Linux writes it). */
+static const char *place_name(const struct xhci_place *place)
+{
+    static char name[24];
+    char *out = name;
+    int port = place->port;
+    for (uint32_t route = place->route << 4;; route >>= 4) {
+        if (port >= 10) {
+            *out++ = (char)('0' + port / 10);
+        }
+        *out++ = (char)('0' + port % 10);
+        if (!(route >> 4)) {
+            break;
+        }
+        port = (int)((route >> 4) & 0xf);
+        *out++ = '.';
+    }
+    *out = 0;
+    return name;
+}
+
+/* Print why a device couldn't be set up, and return -1. */
+static int failed(const struct xhci_place *place, const char *what)
+{
+    kprintf("usb: device on port %s: %s\n", place_name(place), what);
     return -1;
 }
 
+/* A hub: read how many ports it has (and, if high speed, how long its TT
+ * needs between transactions), and tell the controller. */
+static int read_hub_descriptor(int slot)
+{
+    uint8_t *d = xhci_buffer(slot);
+    if (xhci_control(slot, HUB_TO_HOST, GET_DESCRIPTOR, DESCRIPTOR_HUB << 8, 0,
+                     HUB_DESCRIPTOR_SIZE) != 0 ||
+        d[0] < HUB_DESCRIPTOR_SIZE || d[2] == 0) {
+        return -1;
+    }
+    devices[slot].hub_ports = d[2] > MAX_HUB_PORTS ? MAX_HUB_PORTS : d[2];
+    int think_time = devices[slot].place.speed == SPEED_HIGH ? (d[3] >> 5) & 3 : 0;
+    xhci_set_hub(slot, devices[slot].hub_ports, think_time);
+    return d[5] * 2; /* "power on to power good", in 2 ms units */
+}
+
 /* Steps 3 to 7 above, for the device in `slot`. Returns 0 if it's now in use. */
-static int set_up_device(int slot, int port, int speed)
+static int set_up_device(int slot, const struct xhci_place *place, int depth)
 {
     uint8_t *buffer = xhci_buffer(slot);
+    int speed = place->speed;
     int max_packet = speed == SPEED_SUPER ? 512 : speed == SPEED_HIGH ? 64 : 8;
 
-    if (xhci_address_device(slot, port, speed, max_packet) != 0) {
-        return failed(port, "it didn't take an address");
+    devices[slot].place = *place;
+    devices[slot].depth = depth;
+    devices[slot].hub_ports = 0;
+    if (xhci_address_device(slot, place, max_packet) != 0) {
+        return failed(place, "it didn't take an address");
     }
     /* The first 8 bytes tell endpoint 0's real packet size (for SuperSpeed,
      * as a power of two). Full-speed devices may use 8, 16, 32 or 64. */
     if (get_descriptor(slot, DESCRIPTOR_DEVICE, FIRST_PACKET) != 0) {
-        return failed(port, "no device descriptor");
+        return failed(place, "no device descriptor");
     }
     int real_packet = speed == SPEED_SUPER ? 1 << (buffer[7] & 0xf) : buffer[7];
     if (real_packet != max_packet && xhci_set_max_packet(slot, real_packet) != 0) {
-        return failed(port, "can't use its packet size");
+        return failed(place, "can't use its packet size");
     }
     if (get_descriptor(slot, DESCRIPTOR_DEVICE, DEVICE_DESCRIPTOR_SIZE) != 0) {
-        return failed(port, "no device descriptor");
+        return failed(place, "no device descriptor");
     }
     uint32_t vendor = little16(&buffer[8]), product = little16(&buffer[10]);
     int device_class = buffer[4];
 
     if (get_descriptor(slot, DESCRIPTOR_CONFIG, CONFIG_HEADER_SIZE) != 0) {
-        return failed(port, "no configuration descriptor");
+        return failed(place, "no configuration descriptor");
     }
     int total = (int)little16(&buffer[2]);
     total = total > XHCI_BUFFER_SIZE ? XHCI_BUFFER_SIZE : total; /* bounded (USB-3) */
     if (total < CONFIG_HEADER_SIZE || get_descriptor(slot, DESCRIPTOR_CONFIG, (uint16_t)total)) {
-        return failed(port, "no configuration descriptor");
+        return failed(place, "no configuration descriptor");
     }
 #ifdef KERNEL_TEST_BADDESC
     buffer[CONFIG_HEADER_SIZE] = 0xee; /* test build (TST-22): a record longer than the rest */
@@ -225,26 +319,30 @@ static int set_up_device(int slot, int port, int speed)
     struct interface found[XHCI_CHANNELS];
     int first_class, count = parse_configuration(buffer, total, found, &first_class);
     if (count < 0) {
-        return failed(port, "broken configuration descriptor");
+        return failed(place, "broken configuration descriptor");
     }
     int configuration = buffer[5];
 #ifdef USB_DEBUG
     static uint8_t config[XHCI_BUFFER_SIZE];
     memcpy(config, buffer, (unsigned long)total);
-    kprintf("usbdbg: port %d speed %d device %04x:%04x class %d, endpoint 0 packet %d\n", port,
-            speed, vendor, product, device_class, real_packet);
-    dump("configuration", port, config, total);
-    dump_report_descriptors(slot, port, config, total);
+    kprintf("usbdbg: port %s speed %d device %04x:%04x class %d, endpoint 0 packet %d\n",
+            place_name(place), speed, vendor, product, device_class, real_packet);
+    dump("configuration", place->port, config, total);
+    dump_report_descriptors(slot, place->port, config, total);
 #endif
 
-    /* What each HID interface is: a boot keyboard or mouse, or a pointer
-     * described by its report descriptor (HID-7). Others are skipped. */
+    /* What each interface is: a hub (USB 2 only: a USB 3 hub also shows up
+     * as a USB 2 hub, on the USB 2 side of the same socket), a boot keyboard
+     * or mouse, or a pointer described by its report descriptor (HID-7).
+     * Others are skipped. */
     int used = 0;
     devices[slot].name = 0;
     for (int c = 0; c < count; c++) {
         struct interface *f = &found[c];
         int kind = 0;
-        if (f->subclass == SUBCLASS_BOOT && f->protocol == PROTOCOL_KEYBOARD) {
+        if (f->class == CLASS_HUB) {
+            kind = speed == SPEED_SUPER ? 0 : KIND_HUB;
+        } else if (f->subclass == SUBCLASS_BOOT && f->protocol == PROTOCOL_KEYBOARD) {
             kind = HID_KEYBOARD;
         } else if (f->subclass == SUBCLASS_BOOT && f->protocol == PROTOCOL_MOUSE) {
             kind = HID_MOUSE;
@@ -260,14 +358,17 @@ static int set_up_device(int slot, int port, int speed)
         devices[slot].channels[c].kind = kind;
         used += kind != 0;
 #ifdef USB_DEBUG
-        kprintf("usbdbg: port %d channel %d: interface %d, kind %d, endpoint %d, packet %d, "
+        kprintf("usbdbg: port %s channel %d: interface %d, kind %d, endpoint %d, packet %d, "
                 "interval %d, burst %d\n",
-                port, c, f->number, kind, f->endpoint, f->max_packet, f->interval, f->burst);
+                place_name(place), c, f->number, kind, f->endpoint, f->max_packet, f->interval,
+                f->burst);
 #endif
     }
     for (int c = XHCI_CHANNELS - 1; c >= 0; c--) { /* the first channel names the device */
         int kind = c < count ? devices[slot].channels[c].kind : 0;
-        if (kind == HID_KEYBOARD) {
+        if (kind == KIND_HUB) {
+            devices[slot].name = "hub";
+        } else if (kind == HID_KEYBOARD) {
             devices[slot].name = "keyboard";
         } else if (kind == HID_MOUSE || (kind == HID_POINTER && devices[slot].channels[c].layout.relative)) {
             devices[slot].name = "mouse";
@@ -276,80 +377,208 @@ static int set_up_device(int slot, int port, int speed)
         }
     }
     if (!used) {
-        kprintf("usb: unsupported device 0x%04x:0x%04x (class %d) on port %d\n", vendor, product,
-                device_class ? device_class : first_class, port);
+        kprintf("usb: unsupported device 0x%04x:0x%04x (class %d) on port %s\n", vendor, product,
+                device_class ? device_class : first_class, place_name(place));
+        devices[slot].name = 0;
+        return -1;
+    }
+    if (found[0].class == CLASS_HUB && depth >= HUBS_DEEP) {
+        kprintf("usb: hub too deep on port %s, skipped\n", place_name(place)); /* D4 */
         devices[slot].name = 0;
         return -1;
     }
 
     if (xhci_control(slot, TO_DEVICE, SET_CONFIGURATION, (uint16_t)configuration, 0, 0) != 0) {
         devices[slot].name = 0;
-        return failed(port, "it refused its configuration");
+        return failed(place, "it refused its configuration");
     }
+    int power_ms = 0;
     for (int c = 0; c < count; c++) {
         int kind = devices[slot].channels[c].kind;
         uint16_t interface = (uint16_t)found[c].number;
-        if (!kind) {
+        if (kind == KIND_HUB) {
+            power_ms = read_hub_descriptor(slot); /* before its endpoint: see xhci_set_hub */
+            if (power_ms < 0) {
+                devices[slot].name = 0;
+                return failed(place, "no hub descriptor");
+            }
+        } else if (kind) {
+            if (kind != HID_POINTER) {
+                xhci_control(slot, CLASS_TO_INTERFACE, SET_PROTOCOL, 0, interface, 0); /* boot */
+            }
+            xhci_control(slot, CLASS_TO_INTERFACE, SET_IDLE, 0, interface, 0); /* may stall */
+        } else {
             continue;
         }
-        if (kind != HID_POINTER) {
-            xhci_control(slot, CLASS_TO_INTERFACE, SET_PROTOCOL, 0, interface, 0); /* boot */
-        }
-        xhci_control(slot, CLASS_TO_INTERFACE, SET_IDLE, 0, interface, 0); /* may stall: fine */
-        if (xhci_configure_interrupt_in(slot, c, found[c].endpoint, speed, found[c].max_packet,
+        if (xhci_configure_interrupt_in(slot, c, found[c].endpoint, found[c].max_packet,
                                         found[c].interval, found[c].burst) != 0) {
             devices[slot].name = 0;
-            return failed(port, "can't set up its endpoint");
+            return failed(place, "can't set up its endpoint");
         }
     }
 
-    devices[slot].port = port;
     devices[slot].failures = 0;
     for (int c = 0; c < count; c++) {
         int kind = devices[slot].channels[c].kind;
         int size = found[c].max_packet < XHCI_REPORT_SIZE ? found[c].max_packet : XHCI_REPORT_SIZE;
         devices[slot].channels[c].report_size = size;
         if (kind) {
-            hid_attach(kind);
+            if (kind != KIND_HUB) {
+                hid_attach(kind);
+            }
             xhci_request_report(slot, c, size);
         }
     }
-    kprintf("usb: %s on port %d\n", devices[slot].name, port);
+    if (!devices[slot].hub_ports) {
+        kprintf("usb: %s on port %s\n", devices[slot].name, place_name(place));
+        return 0;
+    }
+    /* A hub: switch its ports on, then look at every one of them (in
+     * handle_hubs()), as if each had just told us something changed. */
+    kprintf("usb: hub with %d ports on port %s\n", devices[slot].hub_ports, place_name(place));
+    for (int port = 1; port <= devices[slot].hub_ports; port++) {
+        xhci_control(slot, TO_PORT, SET_FEATURE, FEATURE_POWER, (uint16_t)port, 0);
+    }
+    pause_ms(power_ms);
+    devices[slot].hub_in_use = 0;
+    devices[slot].hub_changes = ((1u << devices[slot].hub_ports) - 1) << 1; /* bits 1..ports */
+    pending_hubs |= 1u << slot;
     return 0;
 }
 
-static void attach(int port)
+/* Enumerate the device at `place`, whose port has just been reset. */
+static void attach(const struct xhci_place *place, int depth)
 {
-    port_in_use[port] = 1;
-    xhci_port_clear_changes(port); /* we've seen this connection: don't report it again */
-    if (xhci_port_reset(port) != 0) {
-        failed(port, "the port didn't reset");
-        return;
-    }
     int slot = xhci_enable_slot();
     if (slot < 0) {
-        failed(port, "no free slot");
+        failed(place, "no free slot");
         return;
     }
-    if (set_up_device(slot, port, xhci_port_speed(port)) != 0) {
+    if (set_up_device(slot, place, depth) != 0) {
         xhci_disable_slot(slot);
     }
 }
 
-static void detach(int port)
+/* A device on one of the controller's own ports. */
+static void attach_to_controller(int port)
 {
-    port_in_use[port] = 0;
+    struct xhci_place place = {port, 0, 0, 0, 0};
+    port_in_use[port] = 1;
+    xhci_port_clear_changes(port); /* we've seen this connection: don't report it again */
+    if (xhci_port_reset(port) != 0) {
+        failed(&place, "the port didn't reset");
+        return;
+    }
+    place.speed = xhci_port_speed(port);
+    attach(&place, 0);
+}
+
+/* The device at `place` is gone, and with it, if it was a hub, everything
+ * behind it: every device whose way down starts with the same steps. */
+static void detach(const struct xhci_place *place, int depth)
+{
+    uint32_t steps = (1u << (4 * depth)) - 1; /* the route's first `depth` hub ports */
     for (int slot = 1; slot <= XHCI_MAX_SLOTS; slot++) {
-        if (devices[slot].name && devices[slot].port == port) {
-            kprintf("usb: %s removed from port %d\n", devices[slot].name, port);
-            for (int c = 0; c < XHCI_CHANNELS; c++) {
-                if (devices[slot].channels[c].kind) {
-                    hid_detach(devices[slot].channels[c].kind);
-                    devices[slot].channels[c].kind = 0;
-                }
+        struct xhci_place *p = &devices[slot].place;
+        if (!devices[slot].name || p->port != place->port || devices[slot].depth < depth ||
+            (p->route & steps) != place->route) {
+            continue;
+        }
+        kprintf("usb: %s removed from port %s\n", devices[slot].name, place_name(p));
+        for (int c = 0; c < XHCI_CHANNELS; c++) {
+            int kind = devices[slot].channels[c].kind;
+            if (kind && kind != KIND_HUB) {
+                hid_detach(kind);
             }
-            devices[slot].name = 0;
-            xhci_disable_slot(slot);
+            devices[slot].channels[c].kind = 0;
+        }
+        devices[slot].name = 0;
+        devices[slot].hub_ports = 0;
+        xhci_disable_slot(slot);
+    }
+}
+
+/* Reset port `port` of the hub in `hub`, through the hub, and learn the
+ * speed of the device on it. 0 if it worked. */
+static int reset_hub_port(int hub, int port, struct xhci_place *child)
+{
+    uint8_t *status = xhci_buffer(hub);
+    xhci_control(hub, TO_PORT, SET_FEATURE, FEATURE_RESET, (uint16_t)port, 0);
+    for (int tries = 0;; tries++) {
+        pause_ms(RECOVERY_MS);
+        if (xhci_control(hub, PORT_TO_HOST, GET_STATUS, 0, (uint16_t)port, 4) != 0 ||
+            tries == RESET_TRIES) {
+            return -1;
+        }
+        if (little16(&status[2]) & CHANGE_RESET) {
+            break;
+        }
+    }
+    uint32_t state = little16(status);
+    xhci_control(hub, TO_PORT, CLEAR_FEATURE, FEATURE_C_RESET, (uint16_t)port, 0);
+    if (!(state & STATUS_ENABLED)) {
+        return -1;
+    }
+    child->speed = (state & STATUS_LOW_SPEED)    ? SPEED_LOW
+                   : (state & STATUS_HIGH_SPEED) ? SPEED_HIGH
+                                                 : SPEED_FULL;
+    /* A slow device right behind a high-speed hub: that hub translates for
+     * it. Behind a full-speed hub it keeps the one that hub has, if any. */
+    if (child->speed == SPEED_HIGH) {
+        child->tt_slot = child->tt_port = 0;
+    } else if (devices[hub].place.speed == SPEED_HIGH) {
+        child->tt_slot = hub;
+        child->tt_port = port;
+    }
+    pause_ms(RECOVERY_MS); /* the device gets 10 ms to recover (USB 2.0, 7.1.7.5) */
+    return 0;
+}
+
+/* Something changed on port `port` of the hub in `hub`: a device arrived or left. */
+static void hub_port_changed(int hub, int port)
+{
+    uint8_t *status = xhci_buffer(hub);
+    if (xhci_control(hub, PORT_TO_HOST, GET_STATUS, 0, (uint16_t)port, 4) != 0) {
+        return;
+    }
+    uint32_t state = little16(status), change = little16(&status[2]);
+    if (change & CHANGE_CONNECTION) {
+        xhci_control(hub, TO_PORT, CLEAR_FEATURE, FEATURE_C_CONNECTION, (uint16_t)port, 0);
+    }
+    struct xhci_place child = devices[hub].place; /* the hub's way down, one step further */
+    child.route |= (uint32_t)port << (4 * devices[hub].depth);
+    int depth = devices[hub].depth + 1;
+    uint32_t bit = 1u << port;
+    if ((devices[hub].hub_in_use & bit) &&
+        (!(state & STATUS_CONNECTED) || (change & CHANGE_CONNECTION))) {
+        devices[hub].hub_in_use &= ~bit;
+        console_start_line();
+        detach(&child, depth);
+    }
+    if ((state & STATUS_CONNECTED) && !(devices[hub].hub_in_use & bit)) {
+        devices[hub].hub_in_use |= bit;
+        console_start_line();
+        if (reset_hub_port(hub, port, &child) != 0) {
+            failed(&child, "the port didn't reset");
+        } else {
+            attach(&child, depth);
+        }
+    }
+}
+
+/* Every hub port with news. A hub set up here (a hub behind a hub) adds its
+ * own ports to the list, so they're seen to in the same loop. */
+static void handle_hubs(void)
+{
+    while (pending_hubs) {
+        int hub = __builtin_ctz(pending_hubs);
+        pending_hubs &= ~(1u << hub);
+        uint32_t changes = devices[hub].hub_changes;
+        devices[hub].hub_changes = 0;
+        for (int port = 1; port <= devices[hub].hub_ports; port++) {
+            if (changes & (1u << port)) {
+                hub_port_changed(hub, port);
+            }
         }
     }
 }
@@ -381,10 +610,11 @@ void usb_init(void)
     int found = 0;
     for (int port = 1; port <= port_count; port++) {
         if (xhci_port_connected(port)) {
-            attach(port);
+            attach_to_controller(port);
             found = 1;
         }
     }
+    handle_hubs(); /* the devices behind hubs found above */
     if (!found) {
         kprintf("usb: no devices\n");
     }
@@ -408,16 +638,26 @@ void usb_report_received(int slot, int channel, int length)
          * unplugged). Say so, and restart it from usb_poll: not from here,
          * we're in the middle of reading the controller's events. */
         console_start_line();
-        kprintf("usb: %s on port %d: a report failed (code %d)\n", devices[slot].name,
-                devices[slot].port, -length);
+        kprintf("usb: %s on port %s: a report failed (code %d)\n", devices[slot].name,
+                place_name(&devices[slot].place), -length);
         restart_channels |= 1u << (slot * XHCI_CHANNELS + channel);
         return;
     }
     devices[slot].failures = 0;
 #ifdef USB_DEBUG
-    dump(channel ? "report on channel 1" : "report on channel 0", devices[slot].port,
+    dump(channel ? "report on channel 1" : "report on channel 0", devices[slot].place.port,
          xhci_report(slot, channel), length);
 #endif
+    if (kind == KIND_HUB) {
+        /* A bitmap of the hub's ports with news (bit 0 is the hub itself).
+         * They're looked at in usb_poll: not here, in the middle of reading
+         * the controller's events. */
+        const uint8_t *bits = xhci_report(slot, channel);
+        devices[slot].hub_changes |= (bits[0] | (length > 1 ? (uint32_t)bits[1] << 8 : 0)) & ~1u;
+        pending_hubs |= 1u << slot;
+        xhci_request_report(slot, channel, devices[slot].channels[channel].report_size);
+        return;
+    }
     hid_report(kind, &devices[slot].channels[channel].layout, xhci_report(slot, channel), length);
     xhci_request_report(slot, channel, devices[slot].channels[channel].report_size);
 }
@@ -429,7 +669,8 @@ static void restart(int slot, int channel)
         return; /* unplugged meanwhile */
     }
     if (++devices[slot].failures > MAX_FAILURES || xhci_restart_interrupt(slot, channel) != 0) {
-        kprintf("usb: %s on port %d: giving up on it\n", devices[slot].name, devices[slot].port);
+        kprintf("usb: %s on port %s: giving up on it\n", devices[slot].name,
+                place_name(&devices[slot].place));
         return;
     }
     xhci_request_report(slot, channel, devices[slot].channels[channel].report_size);
@@ -448,14 +689,17 @@ void usb_poll(void)
                 reconnected);
 #endif
         if (port_in_use[port] && (!connected || reconnected)) {
+            struct xhci_place place = {port, 0, 0, 0, 0};
+            port_in_use[port] = 0;
             console_start_line(); /* the shell may be waiting after its "> " */
-            detach(port);
+            detach(&place, 0);
         }
         if (connected && !port_in_use[port]) {
             console_start_line();
-            attach(port);
+            attach_to_controller(port);
         }
     }
+    handle_hubs();
     while (restart_channels) {
         int bit = __builtin_ctz(restart_channels);
         restart_channels &= ~(1u << bit);

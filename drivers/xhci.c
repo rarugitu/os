@@ -117,8 +117,12 @@
 
 /* ---- Contexts (xHCI 1.2, section 6.2) ------------------------------------ */
 #define SLOT_SPEED_SHIFT   20
+#define SLOT_HUB           (1u << 26) /* this device is a hub */
 #define SLOT_ENTRIES_SHIFT 27 /* "context entries": the last endpoint in use */
-#define SLOT_PORT_SHIFT    16
+#define SLOT_PORT_SHIFT    16 /* the controller port ("root hub port number") */
+#define SLOT_PORTS_SHIFT   24 /* a hub's number of ports */
+#define SLOT_TT_PORT_SHIFT 8  /* the TT's hub port (its hub slot is in bits 7:0) */
+#define SLOT_THINK_SHIFT   16 /* a high-speed hub's TT think time */
 #define EP_ERRORS          (3u << 1) /* retry a failing transfer 3 times */
 #define EP_TYPE_SHIFT      3
 #define EP_TYPE_CONTROL    4
@@ -183,7 +187,8 @@ static struct ring interrupt_rings[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
 static int interrupt_endpoint[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
 static int report_length[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
 static int last_endpoint[XHCI_MAX_SLOTS + 1]; /* the highest context index in use */
-static int ports_and_speeds[XHCI_MAX_SLOTS + 1][2]; /* each slot's port and speed */
+static struct xhci_place places[XHCI_MAX_SLOTS + 1]; /* where each slot's device is */
+static int hub_ports[XHCI_MAX_SLOTS + 1], think_times[XHCI_MAX_SLOTS + 1]; /* hubs only */
 static unsigned int event_next;
 static uint32_t event_cycle = 1;
 static volatile struct {
@@ -520,6 +525,7 @@ int xhci_enable_slot(void)
     }
     memset(interrupt_endpoint[slot], 0, sizeof(interrupt_endpoint[slot]));
     last_endpoint[slot] = 1;
+    hub_ports[slot] = 0;
     return slot;
 }
 
@@ -530,12 +536,19 @@ void xhci_disable_slot(int slot)
     memset(interrupt_endpoint[slot], 0, sizeof(interrupt_endpoint[slot]));
 }
 
-/* Fill in the input context's slot context: speed, port, last endpoint used. */
-static void fill_slot_context(struct slot_memory *memory, int speed, int port, int last)
+/* Fill in the input context's slot context: where the device is, whether
+ * it's a hub, and the last endpoint it uses. */
+static void fill_slot_context(int slot)
 {
-    uint32_t *slot_context = context(memory->input, 1);
-    slot_context[0] = (uint32_t)speed << SLOT_SPEED_SHIFT | (uint32_t)last << SLOT_ENTRIES_SHIFT;
-    slot_context[1] = (uint32_t)port << SLOT_PORT_SHIFT;
+    const struct xhci_place *place = &places[slot];
+    uint32_t *slot_context = context(slot_memory[slot].input, 1);
+    slot_context[0] = place->route | (uint32_t)place->speed << SLOT_SPEED_SHIFT |
+                      (hub_ports[slot] ? SLOT_HUB : 0) |
+                      (uint32_t)last_endpoint[slot] << SLOT_ENTRIES_SHIFT;
+    slot_context[1] = (uint32_t)place->port << SLOT_PORT_SHIFT |
+                      (uint32_t)hub_ports[slot] << SLOT_PORTS_SHIFT;
+    slot_context[2] = (uint32_t)place->tt_slot | (uint32_t)place->tt_port << SLOT_TT_PORT_SHIFT |
+                      (uint32_t)think_times[slot] << SLOT_THINK_SHIFT;
 }
 
 static void fill_ep0_context(struct slot_memory *memory, int max_packet)
@@ -547,16 +560,15 @@ static void fill_ep0_context(struct slot_memory *memory, int max_packet)
     ep0[4] = SETUP_PACKET_SIZE; /* "average TRB length" */
 }
 
-int xhci_address_device(int slot, int port, int speed, int max_packet)
+int xhci_address_device(int slot, const struct xhci_place *place, int max_packet)
 {
     struct slot_memory *memory = &slot_memory[slot];
     memset(memory, 0, sizeof(*memory));
     ring_init(&ep0_rings[slot], memory->ep0_ring);
+    places[slot] = *place;
     context(memory->input, 0)[1] = ADD_SLOT | ADD_EP0; /* input control: what to set up */
-    fill_slot_context(memory, speed, port, 1);
+    fill_slot_context(slot);
     fill_ep0_context(memory, max_packet);
-    ports_and_speeds[slot][0] = port;
-    ports_and_speeds[slot][1] = speed;
     shared.context_pointers[slot] = (uint64_t)memory->output;
     return command((uint64_t)memory->input, TRB_ADDRESS_DEVICE, slot);
 }
@@ -568,6 +580,12 @@ int xhci_set_max_packet(int slot, int max_packet)
     context(memory->input, 2)[1] = EP_ERRORS | EP_TYPE_CONTROL << EP_TYPE_SHIFT |
                                    (uint32_t)max_packet << EP_PACKET_SHIFT;
     return command((uint64_t)memory->input, TRB_EVALUATE, slot);
+}
+
+void xhci_set_hub(int slot, int ports, int think_time)
+{
+    hub_ports[slot] = ports;
+    think_times[slot] = think_time;
 }
 
 uint8_t *xhci_buffer(int slot)
@@ -620,7 +638,7 @@ static uint32_t interval_exponent(int speed, int interval)
     return exponent;
 }
 
-int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int speed, int max_packet,
+int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int max_packet,
                                 int interval, int max_burst)
 {
     struct slot_memory *memory = &slot_memory[slot];
@@ -633,10 +651,9 @@ int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int speed, 
     ring_init(&interrupt_rings[slot][channel], trbs);
     last_endpoint[slot] = index > last_endpoint[slot] ? index : last_endpoint[slot];
     context(memory->input, 0)[1] = ADD_SLOT | (1u << index);
-    fill_slot_context(memory, ports_and_speeds[slot][1], ports_and_speeds[slot][0],
-                      last_endpoint[slot]);
+    fill_slot_context(slot);
     uint32_t *ep = context(memory->input, index + 1);
-    ep[0] = interval_exponent(speed, interval) << EP_INTERVAL_SHIFT;
+    ep[0] = interval_exponent(places[slot].speed, interval) << EP_INTERVAL_SHIFT;
     ep[1] = EP_ERRORS | EP_TYPE_INTERRUPT_IN << EP_TYPE_SHIFT |
             (uint32_t)max_burst << EP_BURST_SHIFT | (uint32_t)max_packet << EP_PACKET_SHIFT;
     ep[2] = (uint32_t)(uint64_t)trbs | DEQUEUE_CYCLE;

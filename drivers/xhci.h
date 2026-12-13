@@ -8,6 +8,13 @@
  * Ports and slots: a port is a socket on the controller (numbered from 1).
  * A slot is the controller's record of one attached device (also from 1),
  * handed out by xhci_enable_slot().
+ *
+ * Devices behind hubs (USB-4) aren't on a controller port themselves. The
+ * controller finds them by their "route string": the hub port at each step
+ * down from the controller's port, 4 bits each, the nearest hub first.
+ *
+ *   controller port 1 ── hub ── its port 3 ── hub ── its port 2 ── keyboard
+ *   the keyboard's place: port 1, route 0x23 (Heniek writes it "port 1.3.2")
  */
 #ifndef DRIVERS_XHCI_H
 #define DRIVERS_XHCI_H
@@ -24,6 +31,17 @@
 #define XHCI_BUFFER_SIZE   512 /* per slot, for descriptors */
 #define XHCI_REPORT_SIZE   64  /* per channel, for interrupt reports */
 #define XHCI_CHANNELS      2   /* interrupt endpoints per device: one per HID interface */
+
+/* Where a device is (xHCI 1.2, section 4.3.3 and the slot context, 6.2.2). A
+ * low- or full-speed device behind a high-speed hub also names that hub's
+ * slot and port: the hub's "transaction translator" (TT) speaks the slow
+ * speeds on its behalf, and the controller must know which one it is. */
+struct xhci_place {
+    int port;         /* the controller's port it hangs off, directly or through hubs */
+    uint32_t route;   /* hub ports on the way down, 4 bits each; 0: right on the port */
+    int speed;        /* SPEED_... */
+    int tt_slot, tt_port; /* its transaction translator; 0: none needed */
+};
 
 /* Take the controller from the firmware, reset it, and start it. Returns
  * the number of ports, or -1 (after printing why). */
@@ -42,9 +60,13 @@ int xhci_port_reset(int port);
 int xhci_enable_slot(void);
 void xhci_disable_slot(int slot);
 
-/* Give the device in `slot` (on `port`, at `speed`) its address, with
- * endpoint 0 accepting packets of max_packet bytes. 0 if it worked. */
-int xhci_address_device(int slot, int port, int speed, int max_packet);
+/* Give the device in `slot` (at `place`) its address, with endpoint 0
+ * accepting packets of max_packet bytes. 0 if it worked. */
+int xhci_address_device(int slot, const struct xhci_place *place, int max_packet);
+/* The device in `slot` is a hub with `ports` ports (and, if high speed, a TT
+ * that needs `think_time`, 0-3). The controller learns it together with the
+ * hub's status endpoint (xhci_configure_interrupt_in), so call this first. */
+void xhci_set_hub(int slot, int ports, int think_time);
 /* Change endpoint 0's packet size, once the device has told us its real one. */
 int xhci_set_max_packet(int slot, int max_packet);
 
@@ -59,8 +81,9 @@ uint8_t *xhci_report(int slot, int channel);
 /* Set up an interrupt-IN endpoint (number 1-15) as the slot's channel 0 or 1,
  * then ask it for one report at a time: the answer arrives through
  * usb_report_received(). A device can have one per HID interface: Parallels'
- * pointer has an absolute one and a relative one. */
-int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int speed, int max_packet,
+ * pointer has an absolute one and a relative one. A hub has one: "these of
+ * my ports changed". */
+int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int max_packet,
                                 int interval, int max_burst);
 void xhci_request_report(int slot, int channel, int length);
 /* Get an interrupt endpoint going again after a failed report. 0 if it worked. */
