@@ -78,8 +78,8 @@ SECTIONS
     } :data
 
     /* Memory shared with devices (the USB controller's rings and buffers,
-     * PRD 0010): whole pages of their own, which cpu/mmu.c maps uncached.
-     * NOLOAD and not zeroed at boot: drivers/xhci.c clears what it uses. */
+     * PRD 0010): whole pages of their own, which cpu/mmu.rs maps uncached.
+     * NOLOAD and not zeroed at boot: drivers/xhci.rs clears what it uses. */
     .dma (NOLOAD) : ALIGN(4096) {
         __dma_start = .;
         *(.dma .dma.*)

@@ -36,3 +36,23 @@ pub fn stop() {
     unsafe { write_sysreg!(cntv_ctl_el0, 0) };
     isb();
 }
+
+// Short waits without the alarm, by watching the counter (PRD 0010: USB and
+// PCIe need waits of a few milliseconds, and timeouts, while the kernel runs).
+const MILLISECONDS: u64 = 1000;
+
+/// The counter's value `ms` milliseconds from now: a deadline for `passed`.
+pub fn ms_from_now(ms: u64) -> u64 {
+    read_sysreg!(cntpct_el0) + read_sysreg!(cntfrq_el0) * ms / MILLISECONDS
+}
+
+/// Is that deadline behind us?
+pub fn passed(deadline: u64) -> bool {
+    read_sysreg!(cntpct_el0) > deadline
+}
+
+/// Wait `ms` milliseconds, doing nothing ("busy waiting").
+pub fn pause_ms(ms: u64) {
+    let end = ms_from_now(ms);
+    while !passed(end) {}
+}
