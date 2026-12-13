@@ -263,3 +263,47 @@ watch the kernel stack overflow into its guard page.
 **What you've seen in M3:** exception levels as privilege levels, page
 tables and permission bits, `svc` and `eret`, trap frames, loading a
 program, and why a kernel must check every pointer it's given.
+
+---
+
+## Chapter 4 (M4): the same kernel on a Raspberry Pi 4
+
+Everything so far ran on QEMU's `virt` machine, an imaginary computer
+designed for emulation. The Raspberry Pi 4 has the same CPU core (a
+Cortex-A72) but a different **memory map**, a different way to **reboot**,
+and **firmware** that starts before us. The port shows how well the board
+layer works: apart from one new driver, only files in `board/` and the
+Makefile changed.
+
+| | QEMU `virt` | Raspberry Pi 4 |
+|---|---|---|
+| Who loads Grazie | QEMU, from `kernel.elf` | the GPU firmware, from `kernel8.img` on the SD card |
+| Kernel address | `0x4008_0000` | `0x8_0000` |
+| UART | `0x0900_0000`, 24 MHz clock | `0xFE20_1000`, 48 MHz (set in `config.txt`) |
+| Starts at | EL1 (EL2 with `virtualization=on`) | EL2, so `boot.S` drops to EL1 |
+| Power off / reboot | PSCI firmware calls | the watchdog timer |
+
+### 1. Pins have jobs
+
+On the Pi, the UART isn't connected to anything until we say so. Each GPIO
+pin can do one of several jobs, and [`board/rpi4.c`](../board/rpi4.c) gives
+GPIO 14 and 15 their "alternate function 0": UART transmit and receive.
+
+### 2. Rebooting with a watchdog
+
+[`drivers/watchdog.c`](../drivers/watchdog.c) starts a countdown of a few
+microseconds and lets it run out. Every write carries a password (`0x5A` in
+the top byte), so a stray write can't reboot the board by accident.
+
+### 3. Real caches
+
+QEMU doesn't model CPU caches, so code that forgets cache maintenance works
+in QEMU and then fails on a real board. `sync_instruction_cache()` in
+[`cpu/mmu.c`](../cpu/mmu.c), called after copying the shell into memory, is
+exactly the kind of code that only real hardware tests.
+
+**Try it:** `make run BOARD=rpi4` boots the Pi image in QEMU's emulated Pi
+4. With a real board, see [`board/README.md`](../board/README.md).
+
+**What you've seen in M4:** board layers, firmware and boot files, pin
+multiplexing, and why emulators aren't the whole truth.

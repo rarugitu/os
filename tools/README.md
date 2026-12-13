@@ -7,6 +7,7 @@ line budget.
 | Script | Run by | What it does |
 |--------|--------|--------------|
 | `count_lines.py` | `make loc` | Counts **code lines** (not blank, not only a comment) in C, assembly and linker scripts, prints a table per directory and the comment-to-code ratio, and fails if the total is over the milestone budget (PRD 0006). |
+| `fetch_firmware.py` | `make sdcard BOARD=rpi4` | Downloads the Raspberry Pi firmware from the release pinned in `board/rpi4-firmware.sha256`, checks every file's SHA-256, and copies the files into the SD-card folder (PRD 0004 RPI-5a). Downloads are cached in `build/firmware-cache/`. |
 | `check_headers.py` | `make lint` | Checks the rules from PRD 0006: every source file starts with a header comment (COM-1), no unnamed hex constants outside `board/*.h` (COM-4), no files nested too deeply (LAY-1), and a `README.md` in every code directory (LAY-2). |
 
 Run them by hand from the repository root:

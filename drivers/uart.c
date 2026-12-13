@@ -37,6 +37,7 @@
 #define UART_ICR  0x44 /* Interrupt Clear */
 
 /* Flag Register bits. */
+#define UART_FR_BUSY (1U << 3) /* still sending: the last byte hasn't left yet */
 #define UART_FR_RXFE (1U << 4) /* Receive FIFO Empty: nothing to read yet */
 #define UART_FR_TXFF (1U << 5) /* Transmit FIFO Full: wait before sending more */
 
@@ -65,7 +66,10 @@ static volatile uint32_t *uart_register(uint32_t offset)
 
 void uart_init(void)
 {
-    /* 1. Turn the UART off while we change its settings. */
+    /* 1. Let anything the firmware was still sending finish, then turn the
+     *    UART off while we change its settings (the PL011 manual's order). */
+    while (*uart_register(UART_FR) & UART_FR_BUSY) {
+    }
     *uart_register(UART_CR) = 0;
 
     /* 2. Set the baud rate (bits per second). The UART divides its input

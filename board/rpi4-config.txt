@@ -1,0 +1,17 @@
+# config.txt — instructions for the Raspberry Pi 4's firmware
+#
+# `make sdcard` copies this file to build/rpi4/boot/config.txt. The firmware
+# reads it at power-on, before Grazie runs (PRD 0004 RPI-5).
+
+# Start the CPU in 64-bit mode and load our kernel image.
+arm_64bit=1
+kernel=kernel8.img
+
+# Turn on the PL011 UART on GPIO 14/15. Without disable-bt it would be wired
+# to the Bluetooth chip instead of the header pins.
+enable_uart=1
+dtoverlay=disable-bt
+
+# Fix the UART's input clock at 48 MHz. board/rpi4.h's BOARD_UART_CLOCK
+# relies on this to compute the 115200 baud divisor (PRD 0004 D2).
+init_uart_clock=48000000

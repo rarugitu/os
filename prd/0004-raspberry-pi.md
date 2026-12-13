@@ -1,6 +1,6 @@
 # 0004 — Raspberry Pi port
 
-- Status: Draft
+- Status: Implemented (M4); the hardware acceptance check is still to do
 - Owner: @rarugitu
 - Milestone: M4 (Metal)
 - Last updated: 2026-12-13
@@ -78,8 +78,29 @@ The Pi 4B is ARMv8.0 (no PAN), which matches the assumptions in 0005.
 
 ## Verification tasks (during M4)
 
-- [ ] V1: Is QEMU `raspi4b` good enough to run `make test BOARD=rpi4`? If yes, add it to CI. If not, hardware testing stays manual and RPI-7 is just a convenience.
-- [ ] V2: Pick the firmware release tag to pin, and record it with its hashes in `board/rpi4-firmware.sha256`.
+- [x] V1: Is QEMU `raspi4b` good enough to run `make test BOARD=rpi4`? **Yes** (QEMU 10.0). It
+  boots the raw `kernel8.img` at EL2, and the boot, reboot, isolation, system-call and
+  crash cases all pass. CI runs them when the runner's QEMU has `raspi4b` and skips
+  them with a notice otherwise. `shell.txt` stays QEMU-virt-only, because it types virt
+  addresses.
+- [x] V2: Pinned release `1.20260915`, with its hashes in `board/rpi4-firmware.sha256`.
+
+## Implementation notes (M4)
+
+- **poweroff** doesn't just halt the CPU (RPI-6). It does what Linux does on a Pi: a
+  watchdog reset with the boot partition set to 63, which the firmware treats as "halt".
+  On hardware the board stops. Under QEMU (`-no-reboot`) it ends QEMU, so `poweroff` can
+  be tested on both boards.
+- **Memory map:** instead of a `board_mem_regions[]` table (RPI-2), each board header
+  defines `BOARD_DEVICE_BASE` / `BOARD_DEVICE_SIZE`, and the Makefile defines
+  `KERNEL_BASE` / `USER_BASE`. Both boards need exactly one device window, so a table
+  would be extra code with no benefit. The kernel and user blocks follow from the two
+  base addresses.
+- `drivers/watchdog.c` is new, besides `board/` and the Makefile, as RPI-6 implies. No
+  other kernel file changed for the port. The UART driver gained one board-neutral
+  improvement: it waits for the transmitter to go idle before reprogramming.
+- Not yet verified on real hardware: acceptance criteria 1 to 3 need a Pi 4 and a
+  serial adapter.
 
 ## Changelog
 
@@ -87,3 +108,4 @@ The Pi 4B is ARMv8.0 (no PAN), which matches the assumptions in 0005.
 - 2026-12-13: Moved to M4, after Isolation. Added the memory map for the MMU and the isolation checks on hardware.
 - 2026-12-13: Decided D1–D3 (Pi 4B, fixed UART clock, firmware downloaded and checked). Removed the Pi 3 specifics.
 - 2026-12-13: Paths now follow the flat layout in 0006 (`board/rpi4.*`, one `linker.ld`).
+- 2026-12-13: Implemented in M4 and tested in QEMU `raspi4b`. V1 and V2 are done; see the implementation notes.

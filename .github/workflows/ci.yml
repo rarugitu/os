@@ -102,6 +102,18 @@ jobs:
       - name: Boot and shell tests (make test)
         run: make ${{ matrix.make_args }} test
 
+      # The Raspberry Pi 4 board (PRD 0004): it must always build and fit
+      # the budget. Its tests need QEMU's raspi4b machine (QEMU 9.0 or
+      # newer). If the runner's QEMU is older, we say so and skip them.
+      - name: Raspberry Pi 4 (build, size, test)
+        run: |
+          make ${{ matrix.make_args }} BOARD=rpi4 size
+          if qemu-system-aarch64 -M help | grep -q '^raspi4b '; then
+            make ${{ matrix.make_args }} BOARD=rpi4 test
+          else
+            echo "::notice::QEMU on this runner has no raspi4b machine; skipping the Pi tests"
+          fi
+
       # Keep the built kernel so anyone can download and run it (CI-3).
       # One copy is enough, so only the LLVM job uploads it.
       - name: Upload kernel
@@ -112,6 +124,7 @@ jobs:
           path: |
             build/qemu-virt/kernel.elf
             build/qemu-virt/kernel.bin
+            build/rpi4/kernel8.img
           if-no-files-found: error
 
   # One summary check called "ci", which the branch rules for `main` require.

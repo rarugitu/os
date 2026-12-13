@@ -3,34 +3,34 @@
 # Every `fault KIND` breaks one rule. Each must end in a "[user fault: ...]"
 # line and a freshly restarted shell, never a kernel panic, and never the
 # "isolation is broken!" line the command prints if the forbidden thing
-# worked.
+# worked. The addresses differ per board, so they're matched loosely here.
 
 < ^MMU on: kernel memory is protected from user programs\.$
 < ^Type 'help' for commands\.$
 
-# read kernel memory: a data abort, at the kernel's first byte
+# read kernel memory: a data abort, at the kernel's first byte (0x40080000 on QEMU virt, 0x80000 on the Pi)
 > fault kread
-< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=40080000 ELR=402[0-9a-f]{5}\]$
+< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=[0-9a-f]*80000 ELR=[0-9a-f]*2[0-9a-f]{5}\]$
 < ^Type 'help' for commands\.$
 
 # write kernel memory: also a data abort
 > fault kwrite
-< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=40080000 ELR=402[0-9a-f]{5}\]$
+< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=[0-9a-f]*80000 ELR=[0-9a-f]*2[0-9a-f]{5}\]$
 < ^Type 'help' for commands\.$
 
 # jump into kernel code: an instruction abort, at the jump target
 > fault kexec
-< ^\[user fault: EC=0x20 \(instruction abort from a lower EL\) FAR=40080000 ELR=40080000\]$
+< ^\[user fault: EC=0x20 \(instruction abort from a lower EL\) FAR=([0-9a-f]*80000) ELR=\1\]$
 < ^Type 'help' for commands\.$
 
 # a privileged instruction (mrs x0, sctlr_el1): "unknown reason", i.e. undefined at EL0
 > fault priv
-< ^\[user fault: EC=0x00 \(unknown reason / undefined instruction\) FAR=- ELR=402[0-9a-f]{5}\]$
+< ^\[user fault: EC=0x00 \(unknown reason / undefined instruction\) FAR=- ELR=[0-9a-f]*2[0-9a-f]{5}\]$
 < ^Type 'help' for commands\.$
 
 # the UART's registers: devices are kernel-only
 > fault dev
-< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=9000000 ELR=402[0-9a-f]{5}\]$
+< ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=[0-9a-f]+ ELR=[0-9a-f]*2[0-9a-f]{5}\]$
 < ^Type 'help' for commands\.$
 
 # after all that, the system still works normally
