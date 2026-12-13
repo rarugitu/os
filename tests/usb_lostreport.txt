@@ -1,0 +1,21 @@
+# usb_lostreport.txt — a report that fails doesn't stop the device (PRD 0010 TST-26, USB-9)
+# A KERNEL_TEST=lostreport kernel pretends the third report from any device
+# failed (completion code 4, "USB transaction error"). The kernel must say
+# so, restart the device's endpoint, and carry on: the mouse keeps moving.
+< ^usb: mouse on port \d+$
+< ^> $
+> mouse
+< ^x=512 y=384 buttons=---$
+! mouse_move 10 0
+< ^x=522 y=384 buttons=---$
+! mouse_move 10 0
+< ^x=532 y=384 buttons=---$
+# the third report is "lost": that move never arrives
+! mouse_move 10 0
+< ^usb: mouse on port \d+: a report failed \(code 4\)$
+! mouse_move 0 10
+< ^x=532 y=394 buttons=---$
+~ q
+< ^> $
+> poweroff
+= 0

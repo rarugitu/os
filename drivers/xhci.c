@@ -92,6 +92,9 @@
 #define TRB_ADDRESS_DEVICE 11
 #define TRB_CONFIGURE_EP   12
 #define TRB_EVALUATE       13
+#define TRB_RESET_ENDPOINT 14
+#define TRB_STOP_ENDPOINT  15
+#define TRB_SET_DEQUEUE    16
 #define TRB_TRANSFER_EVENT 32
 #define TRB_COMMAND_EVENT  33
 #define TRB_PORT_EVENT     34
@@ -106,6 +109,7 @@
 #define SETUP_IN           3
 #define SETUP_PACKET_SIZE  8
 #define SLOT_SHIFT         24         /* where a slot ID sits in a TRB's control word */
+#define ENDPOINT_SHIFT     16         /* ...and an endpoint's device context index */
 #define CODE_SHIFT         24         /* where the completion code sits in an event's status */
 #define CODE_SUCCESS       1
 #define CODE_SHORT_PACKET  13
@@ -296,9 +300,15 @@ static void handle_event(const struct trb *event)
             control_result.code = code;
             control_result.done = 1;
         } else if (endpoint == interrupt_endpoint[slot]) {
+#ifdef KERNEL_TEST_LOSTREPORT
+            static int reports;
+            if (++reports == 3) {
+                code = 4; /* test build (TST-26): pretend the third report failed */
+            }
+#endif
             int ok = code == CODE_SUCCESS || code == CODE_SHORT_PACKET;
             int residue = (int)(event->status & LENGTH_MASK);
-            usb_report_received(slot, ok ? report_length[slot] - residue : -1);
+            usb_report_received(slot, ok ? report_length[slot] - residue : -(int)code);
         }
     } else if (type == TRB_PORT_EVENT) {
         usb_port_changed((int)(event->parameter_low >> 24));
@@ -341,17 +351,24 @@ static int wait_for(volatile int *done)
     return 0;
 }
 
-/* Send a command and wait for its completion event. */
-static int command(uint64_t parameter, uint32_t type, int slot)
+/* Send a command (about this slot's endpoint, if it's about one) and wait
+ * for its completion event. */
+static int endpoint_command(uint64_t parameter, uint32_t type, int slot, int endpoint)
 {
     command_result.done = 0;
     command_waiting = (uint64_t)ring_push(&command_ring, parameter, 0,
-                                          (type << TRB_TYPE_SHIFT) | ((uint32_t)slot << SLOT_SHIFT));
+                                          type << TRB_TYPE_SHIFT | (uint32_t)slot << SLOT_SHIFT |
+                                              (uint32_t)endpoint << ENDPOINT_SHIFT);
     ring_doorbell(0, 0); /* doorbell 0 is the command ring's */
     if (wait_for(&command_result.done) != 0 || command_result.code != CODE_SUCCESS) {
         return -1;
     }
     return 0;
+}
+
+static int command(uint64_t parameter, uint32_t type, int slot)
+{
+    return endpoint_command(parameter, type, slot, 0);
 }
 
 /* ---- Starting the controller ------------------------------------------------ */
@@ -468,12 +485,12 @@ int xhci_port_clear_changes(int port)
     return (value & PORT_CONNECT_CHANGE) != 0;
 }
 
+/* Always reset, even a port that's already enabled (USB 3 ports enable
+ * themselves): the reset also resets the device, which may remember things
+ * from before, such as a previous run of Heniek before a reboot. */
 int xhci_port_reset(int port)
 {
     uint64_t portsc = port_register(port);
-    if (read32(portsc) & PORT_ENABLED) {
-        return 0; /* USB 3 ports enable themselves once the link is up */
-    }
     write32(portsc, (read32(portsc) & PORT_PRESERVE) | PORT_RESET);
     if (wait_register(portsc, PORT_RESET_CHANGE, PORT_RESET_CHANGE) != 0) {
         return -1;
@@ -624,4 +641,22 @@ void xhci_request_report(int slot, int length)
     ring_push(&interrupt_rings[slot], (uint64_t)slot_memory[slot].report, (uint32_t)length,
               TRB_NORMAL << TRB_TYPE_SHIFT | TRB_IOC | TRB_SHORT_OK);
     ring_doorbell(slot, (uint32_t)interrupt_endpoint[slot]);
+}
+
+/* After a failed report, the endpoint is "halted" (or, if we only gave up on
+ * it, still "running"). Either way: stop it, point it at the next free TRB
+ * of its ring, and it's ready for xhci_request_report() again. */
+int xhci_restart_interrupt(int slot)
+{
+    int index = interrupt_endpoint[slot];
+    struct ring *ring = &interrupt_rings[slot];
+    if (!index) {
+        return -1;
+    }
+    /* Only one of these two applies, depending on the endpoint's state: the
+     * other one fails, which is fine. */
+    endpoint_command(0, TRB_RESET_ENDPOINT, slot, index);
+    endpoint_command(0, TRB_STOP_ENDPOINT, slot, index);
+    return endpoint_command((uint64_t)&ring->trbs[ring->next] | ring->cycle, TRB_SET_DEQUEUE, slot,
+                            index);
 }

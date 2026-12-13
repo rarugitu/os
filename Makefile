@@ -20,7 +20,7 @@
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
-#                                (also noscreen, baddesc: see the test target)
+#                                (also noscreen, baddesc, lostreport: see the test target)
 #                             (noscreen, Pi only: the GPU refuses a screen)
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
 #   LOADER_DEBUG=1            the EFI loader runs efi/probe.c first: it reports the
@@ -465,6 +465,9 @@ ifeq ($(BOARD),qemu-virt)
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,,$(QEMU_IMAGE))" tests/usb_none.txt tests/usb_hotplug.txt
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd,$(BASE_BUILD)-test-baddesc/$(IMAGE_NAME))" \
 		tests/usb_baddesc.txt
+	$(MAKE) --no-print-directory KERNEL_TEST=lostreport all
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-mouse,$(BASE_BUILD)-test-lostreport/$(IMAGE_NAME))" \
+		tests/usb_lostreport.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
 	@# The same kernel again, started by UEFI firmware through the EFI loader,
@@ -479,6 +482,9 @@ ifneq ($(EDK2_FIRMWARE),)
 	@# USB through the firmware: hand-over, ECAM from ACPI, a tablet and a
 	@# SuperSpeed device (PRD 0010 TST-25).
 	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt) $(EFI_USB_DEVICES)" tests/efi_usb.txt
+	@# ... and again after a reboot (no -no-reboot: QEMU restarts the machine).
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(subst -no-reboot,,$(call EFI_QEMU,-M virt)) $(EFI_USB_DEVICES)" \
+		tests/efi_usb_reboot.txt
 else
 	@echo "NOTE: no UEFI firmware for QEMU found, so the EFI loader tests were skipped."
 	@echo "      Install qemu-efi-aarch64 (Debian/Ubuntu) or set EDK2_FIRMWARE=<path>."

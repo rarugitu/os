@@ -38,6 +38,7 @@
 #include "lib/string.h"
 
 #define MAX_PORTS 31 /* port numbers fit in one 32-bit "pending" mask */
+#define MAX_FAILURES 3 /* reports failing in a row before we give up on a device */
 #define XHCI_REGISTERS_SIZE (64 * 1024) /* enough of BAR0 to cover every register */
 
 /* USB requests (USB 2.0, tables 9-2 to 9-5; HID 1.11, section 7.2). */
@@ -80,7 +81,9 @@ struct interface {
 static struct {
     int kind; /* HID_KEYBOARD, ... ; 0: slot not in use */
     int port, report_size;
+    int failures; /* reports failed in a row */
 } devices[XHCI_MAX_SLOTS + 1];
+static uint32_t restart_slots; /* devices whose last report failed, one bit each */
 
 static struct pci_device controller;
 static int controller_found;
@@ -227,6 +230,7 @@ static int set_up_device(int slot, int port, int speed)
 
     devices[slot].kind = kind;
     devices[slot].port = port;
+    devices[slot].failures = 0;
     devices[slot].report_size = found.max_packet < XHCI_REPORT_SIZE ? found.max_packet
                                                                     : XHCI_REPORT_SIZE;
     hid_attach(kind);
@@ -311,10 +315,35 @@ void usb_port_changed(int port)
 
 void usb_report_received(int slot, int length)
 {
-    if (!devices[slot].kind || length < 0) {
-        return; /* not ours any more, or it failed (unplugged): don't ask again */
+    if (!devices[slot].kind) {
+        return; /* not ours any more */
     }
+    if (length < 0) {
+        /* The device or the controller had a problem (or it's being
+         * unplugged). Say so, and restart it from usb_poll: not from here,
+         * we're in the middle of reading the controller's events. */
+        console_start_line();
+        kprintf("usb: %s on port %d: a report failed (code %d)\n", kind_name(devices[slot].kind),
+                devices[slot].port, -length);
+        restart_slots |= 1u << slot;
+        return;
+    }
+    devices[slot].failures = 0;
     hid_report(devices[slot].kind, xhci_report(slot), length);
+    xhci_request_report(slot, devices[slot].report_size);
+}
+
+/* Get a device whose report failed going again, unless it keeps failing. */
+static void restart(int slot)
+{
+    if (!devices[slot].kind) {
+        return; /* unplugged meanwhile */
+    }
+    if (++devices[slot].failures > MAX_FAILURES || xhci_restart_interrupt(slot) != 0) {
+        kprintf("usb: %s on port %d: giving up on it\n", kind_name(devices[slot].kind),
+                devices[slot].port);
+        return;
+    }
     xhci_request_report(slot, devices[slot].report_size);
 }
 
@@ -334,5 +363,10 @@ void usb_poll(void)
             console_start_line();
             attach(port);
         }
+    }
+    while (restart_slots) {
+        int slot = __builtin_ctz(restart_slots);
+        restart_slots &= ~(1u << slot);
+        restart(slot);
     }
 }

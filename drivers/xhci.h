@@ -60,12 +60,15 @@ uint8_t *xhci_report(int slot);
 int xhci_configure_interrupt_in(int slot, int endpoint, int speed, int max_packet,
                                 int interval, int max_burst);
 void xhci_request_report(int slot, int length);
+/* Get the interrupt endpoint going again after a failed report. 0 if it worked. */
+int xhci_restart_interrupt(int slot);
 
 /* Handle everything the controller has reported since the last call. */
 void xhci_poll(void);
 
 /* Called by xhci_poll (defined in drivers/usb.c): a port changed, or an
- * interrupt endpoint delivered `length` bytes (or failed: length < 0). */
+ * interrupt endpoint delivered `length` bytes (or failed: then `length` is
+ * minus the controller's completion code, xHCI 1.2 table 6-90). */
 void usb_port_changed(int port);
 void usb_report_received(int slot, int length);
 
