@@ -1,7 +1,7 @@
 # 0011 — An idle CPU: sleeping between key presses
 
-- Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI);
-  Parallels and a real Pi 4 still to check (V1–V5)
+- Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI) and
+  in Parallels (100% → 21–23%); a real Pi 4 still to check (V3, V5)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
 - Last updated: 2026-12-13
@@ -210,7 +210,7 @@ console_getc()                    kernel/console.c
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | How much of "interrupts" goes into M7 | **Both steps:** idle with `wfi` (P0), then a real timer interrupt handler so Ctrl+C stops a runaway program, with a `spin` command to try it (P1, BRK-1 to BRK-4). | 2026-12-13 |
-| D2 | Tick length | **1 ms**: no key waits noticeably, and pasted serial text is never lost (T3). Asked again "can't we wait for the devices' own events instead?": kept, for the reasons in T8; tickless is a later milestone. | 2026-12-13 |
+| D2 | Tick length | **1 ms**: no key waits noticeably, and pasted serial text is never lost (T3). Asked again "can't we wait for the devices' own events instead?": kept, for the reasons in T8; tickless is a later milestone. Kept again after measuring 21–23% in Parallels (10 ms would give about 2–3%; see the measurements in the implementation notes). | 2026-12-13 |
 | D3 | Which timer | **The EL1 virtual timer** (`CNTV`, PPI 27), with `CNTVOFF_EL2` set to 0 on the Pi (T7). The recommended default; the owner didn't object. | 2026-12-13 |
 | D4 | Testing that it sleeps | **Measure QEMU's CPU time** in the test runner (TST-31): under 25% of a core at the prompt and during `mouse`. | 2026-12-13 |
 | D5 | Showing the idle time | **A line in `info`** (IDLE-4). The recommended default; the owner didn't object. | 2026-12-13 |
@@ -256,7 +256,16 @@ needed, why, and where it is, so a reader can see the whole chain.
 | QEMU `virt`, GICv2 | 100% | 5% |
 | QEMU `virt`, GICv3 (`gic-version=3`) | 100% | 6% |
 | QEMU `raspi4b` (four cores) | 400% | 5.5% |
+| Parallels on an M5 Mac (Parallels' own CPU figure) | 100% | 21–23% |
 | `info` inside Heniek, any of these | — | `Idle : 98–99% of the time since boot` |
+
+Why Parallels stays at about 22% while Heniek is 98.6% idle: `IDLE_DEBUG=1` shows ~1,250
+wake-ups a second, each with Heniek awake about 11 µs. The rest is Parallels' own cost per
+wake-up (Apple's hypervisor, the emulated GIC and timer), about 180 µs of Mac CPU each.
+Heniek can't make that cheaper, only less frequent: a 10 ms tick should give about 2–3%,
+but then pasted serial text could overflow the UART's 32-byte FIFO on a real Pi, unless
+the UART's own interrupt also woke the CPU (about 40 more lines). Asked after this
+measurement, D2 (1 ms) was kept.
 
 ### The chain, piece by piece
 
@@ -381,13 +390,15 @@ needed, why, and where it is, so a reader can see the whole chain.
 
 ## Verification tasks
 
-- [ ] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
-  The loader probe (`LOADER_DEBUG=1`) learns to print the MADT's records for this.
+- [x] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
+  GICv3, distributor at 0x0201_0000, found by `find_gic()` (no probe change needed).
 - [ ] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
   Activity Monitor). Also that keys and the pointer are as responsive as before.
+  CPU: 100% → 21–23% (Parallels' window); responsiveness still to confirm.
 - [ ] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
   leaves the GIC usable from EL1 for non-secure interrupts.
-- [ ] V4: That Parallels takes the virtual CPU off the real one on `wfi` (V2 shows it).
+- [x] V4: That Parallels takes the virtual CPU off the real one on `wfi` (V2 shows it):
+  yes, once the timer's interrupt is acknowledged (implementation note 10).
 - [ ] V5: `CNTVOFF_EL2` on the Pi: set by the firmware, or garbage unless we set it.
 - [x] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses: yes, and the
   timer's interrupt arrives there (`GIC: v2 at 0xff841000`, `tests/idle.txt`).
@@ -419,3 +430,5 @@ needed, why, and where it is, so a reader can see the whole chain.
 - 2026-12-13: Parallels' first run: the timer's interrupt stayed pending, so `wfi` never
   slept (33% idle). Fixed by acknowledging it after every `wfi` and switching off every
   other interrupt at start-up; `IDLE_DEBUG=1` added to measure it.
+- 2026-12-13: Checked in Parallels: 100% → 21–23%, `info` 98.6% idle (V1, V4). The rest
+  is Parallels' cost per wake-up; D2's 1 ms tick kept after that measurement.

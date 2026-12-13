@@ -17,8 +17,8 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 > Desktop VM (started by UEFI through a small EFI loader), where it has been run on an
 > M5 Mac, console window included. M7 is implemented too: the CPU sleeps while waiting
 > (GICv2 on QEMU and the Pi, GICv3 in Parallels) and Ctrl+C stops a looping program.
-> Still to do: checks on a real Pi (M4, M6, M7) and in Parallels (M7); they pass their
-> tests under QEMU.
+> In Parallels it went from 100% to about 22% of a core. Still to do: checks on a real Pi
+> (M4, M6, M7); they pass their tests under QEMU.
 
 ## Why Heniek?
 
