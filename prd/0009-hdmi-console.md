@@ -1,6 +1,6 @@
 # 0009 — A console on the screen: HDMI on the Pi, the window in Parallels
 
-- Status: Implemented (2026-12-13); checks on a real Pi and in a real Parallels window open (V1, V2, V5, V7)
+- Status: Implemented (2026-12-13); verified in Parallels (V7); checks on a real Pi open (V1, V2, V4, V5)
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), after 0008 (USB stick) and before 0010 (USB keyboard and mouse)
 - Last updated: 2026-12-13
@@ -299,12 +299,11 @@ None. Q1–Q3 became D2–D4.
   with 640×480, 800×600 and 1024×768 in BGRX. The loader switches to 1024×768, and
   `ramfb` keeps showing the framebuffer after ExitBootServices (`tests/efi_screen.txt`,
   2026-12-13).
-- [ ] V7: In Parallels (M5 Mac, 2026-12-13), the probe found one GOP mode, 1024×768 BGRX
+- [x] V7: In Parallels (M5 Mac, 2026-12-13), the probe found one GOP mode, 1024×768 BGRX
   with 1024 pixels per line, and the framebuffer at `0x1000_0000`, 3 MiB, inside the
-  virtio-gpu's BAR0. **Done:** the modes and the address. **Still to check:** that the
-  window keeps showing the framebuffer after ExitBootServices, once the kernel draws (with
-  the VM's default video device). If it doesn't, `docs/parallels.md` says which video
-  setting to change.
+  virtio-gpu's BAR0. With build `152fb34` and the VM's default video device, the kernel
+  reports `Screen: 1024x768 pixels, 128x48 characters.`, and the window keeps showing the
+  framebuffer after ExitBootServices: it shows Heniek's console.
 
 ## References
 
@@ -320,6 +319,7 @@ None. Q1–Q3 became D2–D4.
 
 ## Changelog
 
+- 2026-12-13: Verified in Parallels: the window shows Heniek's console (V7).
 - 2026-12-13: Implemented (see "Implementation notes"); V3 and V6 checked, V4 partly.
 - 2026-12-13: Initial draft, following 0008's Q&A (D5).
 - 2026-12-13: Q&A: decided D2–D4 (font, resolution, colours).
