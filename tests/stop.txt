@@ -1,0 +1,28 @@
+# stop.txt — Ctrl+C stops a program stuck in a loop (PRD 0011 TST-32, BRK-1 to BRK-3)
+# Over the serial port; tests/usb.txt does the same with a USB keyboard.
+< ^> $
+
+# `spin` loops forever. The 10 ms tick interrupts it, sees the Ctrl+C, and
+# starts the shell again.
+> spin
+< ^Spinning forever; press Ctrl\+C to stop\.$
+~ \x03
+< ^\[stopped by Ctrl\+C\]$
+< ^Type 'help' for commands\.$
+< ^> $
+> echo the shell is back
+< ^the shell is back$
+
+# Keys typed while a program runs aren't lost: only the Ctrl+C is taken,
+# the rest wait for the new shell (BRK-2).
+> spin
+< ^Spinning forever
+~ echo kept
+~ \x03
+< ^\[stopped by Ctrl\+C\]$
+< ^> echo kept
+~ \r
+< ^kept$
+< ^> $
+> poweroff
+= 0

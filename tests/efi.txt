@@ -11,6 +11,8 @@
 < ^Kernel copied to 40080000 \(\d+ bytes\)\. Handing over
 < ^Heniek \S+ \(EL1, timer \d+ Hz\)$
 < ^Screen: none \(the firmware has no framebuffer\)\.$
+# the interrupt controller, found in ACPI's MADT as in Parallels (PRD 0011 GIC-3)
+< ^GIC: v2 at 0x08000000 \(from ACPI's MADT\), the CPU sleeps when idle$
 < ^MMU on: kernel memory is protected from user programs\.$
 < ^> $
 > fault kread

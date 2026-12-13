@@ -557,13 +557,70 @@ Mice report how far they moved; tablets (Parallels' and QEMU's pointer) report w
 pointer *is*, as numbers from 0 to a maximum that their **report descriptor** tells us.
 [`drivers/screen.c`](../drivers/screen.c) draws a pointing hand there.
 
-### 5. No interrupts: polling
+### 5. Polling
 
-Heniek still has no interrupts. While the shell waits for a key,
-[`kernel/console.c`](../kernel/console.c) asks the serial port, then the USB controller,
-over and over. Nothing gets lost in between: the controller queues its events in memory
-until we look.
+Heniek's drivers don't use interrupts. While the shell waits for a key,
+[`kernel/console.c`](../kernel/console.c) asks the serial port, then the USB controller.
+Nothing gets lost in between: the controller queues its events in memory until we look.
+Until M7 it asked over and over, millions of times a second; chapter 9 makes it sleep in
+between.
 
 **Try it:** `make run-screen` opens QEMU with a USB keyboard and tablet: click into the
 window and type there. Run `mouse` and move the pointer. The tests drive QEMU's virtual
 keyboard and mouse with `!` steps (`tests/usb.txt`).
+
+## Chapter 9 (M7): sleeping, and Ctrl+C
+
+At the prompt, Heniek has nothing to do. Before M7 it did nothing *very fast*: asking
+"key yet?" nonstop kept a whole CPU core at 100%. A Mac's fans noticed, and a Pi got
+warm. [PRD 0011](../prd/0011-idle-cpu.md) has the whole story; here's the shape of it.
+
+### 1. `wfi`, and what wakes it
+
+`wfi` ("wait for interrupt") stops the core until an interrupt arrives: in a VM the host
+gets its CPU back; on a Pi the core uses less power. Something must wake it, and a person
+can't type faster than once a millisecond, so we use an alarm clock: the CPU's own
+**generic timer** ([`drivers/timer.h`](../drivers/timer.h)). "Raise your interrupt in
+1 ms", `wfi`, look for keys, repeat ([`kernel/idle.c`](../kernel/idle.c)).
+
+Neat detail: the kernel keeps interrupts **masked**. A masked interrupt still wakes
+`wfi`; it just doesn't jump to a handler. So no handler is needed for this part.
+
+### 2. The interrupt controller
+
+The timer's signal doesn't go straight to the core: it goes through the **GIC**, which
+decides what reaches which core ([`drivers/gic.c`](../drivers/gic.c)). We switch on
+exactly one interrupt, number 27, the timer's. There are two generations to handle:
+
+- **GICv2** (QEMU `virt`, the Pi's GIC-400): two blocks of registers in memory, the
+  *distributor* and the *CPU interface*.
+- **GICv3** (Parallels): each core's private interrupts live in its own
+  *redistributor*, which must be woken up first, and the CPU interface became system
+  registers (`ICC_...`).
+
+Where is it? On QEMU and the Pi, the board header knows. Parallels publishes only ACPI
+tables, so the EFI loader reads the **MADT** ([`efi/loader.c`](../efi/loader.c),
+`find_gic()`) and passes the addresses on in the boot info record. Before trusting any
+of it, `gic_init()` sets the timer to "now" and checks the interrupt really shows up
+(`ISR_EL1`); otherwise `wfi` could sleep forever, so Heniek keeps polling instead.
+
+One surprise: on QEMU's Pi, the three *other* cores still burned 300%. They wait in the
+firmware's loop on `wfe`, which QEMU emulates as "keep going". [`board/rpi4.c`](../board/rpi4.c)
+now sends them to `park_core`, where they sleep with `wfi` for good.
+
+### 3. Ctrl+C: the first real interrupt handler
+
+What if a program loops forever? Try `spin`. While a user program runs, its saved state
+(`SPSR`) leaves interrupts **unmasked**, and the timer ticks every 10 ms. Each tick jumps
+through the vector table's "lower EL, IRQ" slot to `user_interrupt_entry`
+([`cpu/usermode.S`](../cpu/usermode.S)): save every register, ask the GIC "which
+interrupt?" (`IAR`), tell it "done" (`EOIR`), look for Ctrl+C, set the next tick, and put
+every register back as it was. The program never notices, unless you pressed Ctrl+C:
+then it ends with `[stopped by Ctrl+C]` and the shell starts again. Other keys typed
+meanwhile wait in a small queue for it.
+
+The kernel itself is never interrupted: entering the kernel masks interrupts, and it never
+unmasks them. So none of the kernel's code has to worry about being cut off halfway.
+
+**Try it:** `make run`, then `info` (look for `Idle`), then `spin` and Ctrl+C. The tests
+measure QEMU's own CPU time with a `% CPU < 25` step (`tests/idle.txt`).

@@ -41,7 +41,18 @@ void console_start_line(void)
     }
 }
 
-int console_try_getc(void)
+/*
+ * Keys taken from the UART or the keyboard before anyone asked for them: the
+ * tick does that while a program runs, to look for Ctrl+C among them
+ * (console_take_ctrl_c). The rest wait here, in order, for the program.
+ */
+#define QUEUE_SIZE 64
+#define CTRL_C     0x03
+static char queue[QUEUE_SIZE];
+static int queued;
+
+/* One key straight from the hardware, or -1. */
+static int read_hardware(void)
 {
     int c = uart_try_getc();
     if (c >= 0) {
@@ -51,11 +62,24 @@ int console_try_getc(void)
     return hid_getc();
 }
 
+int console_try_getc(void)
+{
+    if (queued > 0) {
+        int c = (unsigned char)queue[0];
+        queued--;
+        for (int i = 0; i < queued; i++) {
+            queue[i] = queue[i + 1]; /* move the rest up: a few bytes, rarely */
+        }
+        return c;
+    }
+    return read_hardware();
+}
+
 int console_getc(void)
 {
     int c;
     while ((c = console_try_getc()) < 0) {
-        /* nothing typed yet: keep asking */
+        cpu_idle(); /* nothing typed yet: sleep 1 ms, then look again (IDLE-2) */
     }
     return c;
 }
@@ -63,7 +87,21 @@ int console_getc(void)
 int console_key_waiting(void)
 {
     usb_poll();
-    return uart_has_input() || hid_key_waiting();
+    return queued > 0 || uart_has_input() || hid_key_waiting();
+}
+
+int console_take_ctrl_c(void)
+{
+    int found = 0;
+    int c;
+    while (queued < QUEUE_SIZE && (c = read_hardware()) >= 0) {
+        if (c == CTRL_C) {
+            found = 1; /* only this one goes; the keys around it stay */
+        } else {
+            queue[queued++] = (char)c;
+        }
+    }
+    return found;
 }
 
 /* The "output one character" function we give to the formatter. */

@@ -36,7 +36,14 @@ extern const char user_image_start[], user_image_end[];
 extern char __user_base[];
 
 /* In cpu/usermode.S. */
-__attribute__((noreturn)) void enter_user(uint64_t entry_point, uint64_t stack_top);
+__attribute__((noreturn)) void enter_user(uint64_t entry_point, uint64_t stack_top,
+                                          uint64_t state);
+
+/* The program's state (SPSR) as it starts: bits [3:0] = 0 means EL0, and
+ * bits [9:6] are the masks D, A, I, F. With a working GIC, I (the IRQ mask)
+ * is clear, so the 10 ms tick can interrupt the program (PRD 0011 BRK-1). */
+#define SPSR_EL0_MASKED   0x3c0 /* every interrupt masked */
+#define SPSR_EL0_TICKING  0x340 /* everything but IRQs masked */
 
 __attribute__((noreturn)) void user_program_start(void)
 {
@@ -49,8 +56,16 @@ __attribute__((noreturn)) void user_program_start(void)
     memset(base, 0, USER_MEMORY_SIZE);           /* 1. a clean slate */
     memcpy(base, user_image_start, size);        /* 2. load the program */
     sync_instruction_cache(base, size);          /* 3. see cpu/mmu.c */
-    enter_user((uint64_t)base,                   /* 4. its first instruction... */
-               (uint64_t)base + USER_MEMORY_SIZE); /* ...and its stack, at the top */
+    idle_user_tick();                            /* 4. the tick, for Ctrl+C */
+    enter_user((uint64_t)base,                   /* 5. its first instruction... */
+               (uint64_t)base + USER_MEMORY_SIZE, /* ...its stack, at the top */
+               idle_can_sleep() ? SPSR_EL0_TICKING : SPSR_EL0_MASKED);
+}
+
+__attribute__((noreturn)) void user_program_stopped(void)
+{
+    kprintf("\n[stopped by Ctrl+C]\n");
+    user_program_start();
 }
 
 __attribute__((noreturn)) void user_program_exited(int code)

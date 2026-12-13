@@ -31,6 +31,7 @@ Case file format (one step per line)
     = N                  wait for QEMU to exit, and check its exit status is N
     ? REGEX              wait until REGEX appears on the guest's SCREEN (see below)
     ! COMMAND            give QEMU's monitor a command (see below)
+    % CPU < N            QEMU must use less than N% of a CPU core (see below)
 
 The single space after the marker is only a separator: everything after it
 (including trailing spaces) is the TEXT or REGEX. A line containing only ">"
@@ -75,6 +76,13 @@ The monitor is QMP ("QEMU Machine Protocol"): one JSON message per line on a
 Unix socket. The runner adds the `-qmp unix:...` option when a case file has
 `?` or `!` steps. `?` steps take their screenshots through it too.
 
+Measuring CPU time (`%` steps, PRD 0011 TST-31)
+-----------------------------------------------
+`% CPU < 25` watches QEMU for MEASURE_SECONDS and fails if it used 25% of a
+core or more: so a kernel that busy-waits (100%) instead of sleeping fails.
+The time QEMU spent running comes from the operating system: /proc/PID/stat
+on Linux, `ps -o time=` on macOS. The output read meanwhile is kept, as usual.
+
 Who calls it: the Makefile's `test` target, locally and in CI.
 Standard library only (PRD 0003 decision D1); works with `python3 -I`.
 """
@@ -106,6 +114,9 @@ KILL_GRACE_SECONDS = 2.0
 # `?` steps: how long to wait between two screenshots.
 SCREEN_POLL_SECONDS = 0.3
 
+# `%` steps: how long to watch QEMU's CPU time.
+MEASURE_SECONDS = 2.0
+
 # `! type`: how long each key is held down, and the pause between keys. The
 # guest polls its keyboard, so a key needs to be down long enough to be seen.
 KEY_HOLD_MS = 30
@@ -135,7 +146,7 @@ class Step:
     def __init__(self, number, line_number, marker, argument, source):
         self.number = number  # 1 for the first step, 2 for the second, ...
         self.line_number = line_number  # where it is in the file, for messages
-        self.marker = marker  # one of '<', '>', '~', '=', '?', '!'
+        self.marker = marker  # one of '<', '>', '~', '=', '?', '!', '%'
         self.argument = argument  # the text after the marker, already prepared
         self.source = source  # the original line, for error messages
 
@@ -198,8 +209,13 @@ def parse_case_file(path):
                 argument = int(rest.strip())
             except ValueError:
                 raise CaseError(f"{where}: '=' needs a whole number, got {rest!r}")
+        elif marker == "%":
+            found = re.fullmatch(r"CPU < (\d+)", rest.strip())
+            if not found:
+                raise CaseError(f"{where}: '%' needs 'CPU < N', got {rest!r}")
+            argument = int(found.group(1))
         else:
-            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = ? ! or #)")
+            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = ? ! % or #)")
 
         steps.append(Step(len(steps) + 1, line_number, marker, argument, line))
     return steps
@@ -438,6 +454,37 @@ def wait_for_exit(qemu, step, step_timeout, file_deadline):
         raise CaseError(f"QEMU exited with status {status}, expected {step.argument}")
 
 
+def cpu_seconds(pid):
+    """How many seconds of CPU time process `pid` has used so far, all threads together."""
+    stat_path = f"/proc/{pid}/stat"
+    if os.path.exists(stat_path):  # Linux
+        with open(stat_path, encoding="latin-1") as stat:
+            # The name, in parentheses, may contain spaces: split after it.
+            # Then fields 14 and 15 (user and system time) are at 11 and 12.
+            fields = stat.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    # macOS (and other Unixes): `ps` prints it as [[DD-]HH:]MM:SS.ss
+    text = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    days, _, clock = text.rpartition("-")
+    seconds = 0.0
+    for part in clock.split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds + (int(days) * 86400 if days else 0)
+
+
+def check_cpu(qemu, step):
+    """`% CPU < N`: watch QEMU for MEASURE_SECONDS, reading its output meanwhile."""
+    before, started = cpu_seconds(qemu.process.pid), time.monotonic()
+    deadline = started + MEASURE_SECONDS
+    while time.monotonic() < deadline and not qemu.at_eof:
+        qemu.read_some(deadline)
+    used = cpu_seconds(qemu.process.pid) - before
+    percent = 100 * used / (time.monotonic() - started)
+    if percent >= step.argument:
+        raise CaseError(f"QEMU used {percent:.0f}% of a CPU core, the limit is {step.argument}%")
+
+
 def timeout_error(step_timeout, file_deadline, what="timeout"):
     """Build a message saying which timeout (the step's or the file's) ran out."""
     if time.monotonic() >= file_deadline:
@@ -487,6 +534,8 @@ def run_case_file(path, command, args):
                 wait_for_screen(qemu, monitor, step, args.step_timeout, file_deadline)
             elif step.marker == "!":
                 control_qemu(qemu, monitor, step, args.step_timeout, file_deadline)
+            elif step.marker == "%":
+                check_cpu(qemu, step)
         passed, message = True, f"({time.monotonic() - started:.1f} s)"
     except (CaseError, OSError, ValueError) as err:  # OSError: no monitor socket; ValueError: bad JSON from it
         where = f"{path}:{current.line_number}: step {current.number} ({current.describe()})"

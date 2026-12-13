@@ -37,6 +37,8 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 | `usb_hub.txt` | normal, `qemu-xhci` with hubs three deep, a keyboard at the bottom and a mouse; the test also plugs devices and hubs in and out | hubs: enumerating behind them, typing through them, hot-plug behind a hub, a hub pulled out with a keyboard on it, a fourth hub refused (M6). QEMU's hubs are full speed, so high-speed hubs' transaction translators are only tested on a real Pi. |
 | `usb_lostreport.txt` | `KERNEL_TEST=lostreport`, with `usb-mouse` | a failed report is reported, and the mouse keeps working (M6) |
 | `efi_usb_reboot.txt` | like `efi_usb.txt`, but `reboot` restarts the machine | USB still works after a reboot (M6) |
+| `idle.txt` | normal, every QEMU machine (also GICv3, and the Pi's `raspi4b`) | the GIC is found, the CPU sleeps at the prompt (`% CPU < 25`), `info` shows the idle time (M7) |
+| `stop.txt` | normal, every QEMU machine | `spin` and Ctrl+C over serial; keys typed meanwhile are kept (M7). `usb.txt` does Ctrl+C on the USB keyboard, and checks the CPU during `mouse` |
 | `efi_usb.txt` | inside the EFI loader, with ramfb, `qemu-xhci`, a keyboard, a tablet and a USB stick | USB through UEFI, as in Parallels: the absolute pointer, a SuperSpeed device (M6) |
 
 Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
@@ -51,6 +53,7 @@ Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
     = N                  wait for QEMU to exit and check that its exit status is N
     ? REGEX              wait until REGEX appears on the guest's screen (QEMU screenshots)
     ! COMMAND            control QEMU: a monitor command, `type TEXT`, or raw QMP JSON
+    % CPU < N            QEMU must use less than N% of a CPU core over 2 s (PRD 0011)
 
 Regexes use Python's `re.MULTILINE`, and `\r` is removed from the output first, so
 `^` and `$` match line starts and ends. A whole file must finish within 30 s.

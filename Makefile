@@ -38,7 +38,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M6
+MILESTONE := M7
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -196,9 +196,11 @@ KERNEL_SRCS := \
 	drivers/xhci.c \
 	drivers/usb.c \
 	drivers/hid.c \
+	drivers/gic.c \
 	kernel/main.c \
 	kernel/boot_info.c \
 	kernel/console.c \
+	kernel/idle.c \
 	kernel/panic.c \
 	kernel/syscall.c \
 	kernel/uaccess.c \
@@ -428,10 +430,10 @@ RUN_TESTS := python3 tests/run.py
 # the Pi (real or emulated) always starts at EL2.
 ifeq ($(BOARD),qemu-virt)
   MAIN_CASES := tests/boot.txt tests/shell.txt tests/reboot.txt tests/isolation.txt \
-	tests/usb_nocontroller.txt
+	tests/usb_nocontroller.txt tests/idle.txt tests/stop.txt
 else
   # shell.txt types QEMU-virt addresses (peek 0x40200000), so it's virt-only.
-  MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt
+  MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt tests/idle.txt tests/stop.txt
 endif
 
 # UEFI firmware for QEMU (edk2), to test the EFI loader (PRD 0007 TST-10):
@@ -498,6 +500,11 @@ ifeq ($(BOARD),qemu-virt)
 	$(MAKE) --no-print-directory KERNEL_TEST=lostreport all
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-mouse,$(BASE_BUILD)-test-lostreport/$(IMAGE_NAME))" \
 		tests/usb_lostreport.txt
+	@# GICv3, the interrupt controller Parallels has (PRD 0011 TST-30).
+	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)gic-version=3,$(TEST_QEMU)) $(QEMU_IMAGE)" \
+		tests/boot.txt tests/shell.txt tests/idle.txt tests/stop.txt
+	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)gic-version=3,$(call USB_QEMU,-device usb-kbd -device usb-mouse,$(QEMU_IMAGE)))" \
+		tests/usb.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
 	@# The same kernel again, started by UEFI firmware through the EFI loader,

@@ -15,8 +15,10 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 > unprivileged user program that reaches the kernel only through system calls. The same
 > code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
 > Desktop VM (started by UEFI through a small EFI loader), where it has been run on an
-> M5 Mac, console window included. Still to do: checks on a real Pi (M4, M6); they pass
-> their tests under QEMU.
+> M5 Mac, console window included. M7 is implemented too: the CPU sleeps while waiting
+> (GICv2 on QEMU and the Pi, GICv3 in Parallels) and Ctrl+C stops a looping program.
+> Still to do: checks on a real Pi (M4, M6, M7) and in Parallels (M7); they pass their
+> tests under QEMU.
 
 ## Why Heniek?
 
@@ -72,6 +74,7 @@ and compare it with the next.
 | **M4: Metal** | The same OS boots on a real Raspberry Pi 4B | Board abstraction, real hardware clocks and caches, SD-card boot |
 | **M5: Parallels** | After a one-time setup, one command boots Heniek in a Parallels Desktop VM on a Mac | UEFI firmware, EFI applications (PE/COFF), boot services, ACPI tables |
 | **M6: Stick, Screen and USB** *(in progress)* | Boot a Pi 4 from a USB stick (written with Etcher, Raspberry Pi Imager, or one command on a Mac) and use it with an HDMI screen, a USB keyboard and a mouse; the same screen, keyboard and mouse in the Parallels window | Partition tables and FAT; mailboxes and framebuffers; PCIe, xHCI rings, USB descriptors and hubs, HID reports |
+| **M7: Interrupts** | The CPU sleeps while Heniek waits for a key (about 5% of a core instead of 100%), and Ctrl+C stops a program stuck in a loop | The generic timer, interrupt controllers (GICv2, GICv3, ACPI's MADT), `wfi`, the IRQ vector, a tick |
 
 ## Design at a glance
 
@@ -81,7 +84,7 @@ and compare it with the next.
 | Targets | QEMU `virt` (Cortex-A72), then Raspberry Pi 4B |
 | Language | C11 (freestanding) + GNU AArch64 assembly |
 | Toolchain | `clang` + `ld.lld` (GCC also supported) |
-| Console | PL011 UART, polled |
+| Console | PL011 UART and USB keyboards, polled every 1 ms; the CPU sleeps in between (M7) |
 | Memory | MMU off in M1–M2; identity-mapped with kernel/user protection from M3 |
 | Tests | Python script that boots QEMU headless and drives the shell, run in CI on every PR |
 
@@ -165,7 +168,7 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0008 — Booting from a USB stick](prd/0008-usb-stick.md) (M6, draft)
 - [0009 — A console on the screen: HDMI on the Pi, the window in Parallels](prd/0009-hdmi-console.md) (M6)
 - [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6: QEMU, Parallels and the Pi 4)
-- [0011 — An idle CPU: sleeping between key presses](prd/0011-idle-cpu.md) (M7, accepted)
+- [0011 — An idle CPU: sleeping between key presses](prd/0011-idle-cpu.md) (M7, implemented)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License

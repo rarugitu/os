@@ -29,6 +29,9 @@
 > mouse
 < ^Move the mouse; press any key to stop\.$
 < ^x=512 y=384 buttons=---$
+# `mouse` asks the kernel over and over; each call now sleeps until something
+# changes, or 100 ms (PRD 0011 IDLE-3, TST-31).
+% CPU < 25
 ! mouse_move 20 -10
 < ^x=532 y=374 buttons=---$
 ! mouse_button 1
@@ -42,6 +45,13 @@
 < ^> $
 > echo still fine
 < ^still fine$
+
+# Ctrl+C on the USB keyboard stops a looping program too (PRD 0011 BRK-2)
+> spin
+< ^Spinning forever; press Ctrl\+C to stop\.$
+! sendkey ctrl-c
+< ^\[stopped by Ctrl\+C\]$
+< ^> $
 
 > poweroff
 = 0

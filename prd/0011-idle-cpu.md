@@ -1,6 +1,7 @@
 # 0011 — An idle CPU: sleeping between key presses
 
-- Status: Accepted
+- Status: Implemented, checked in QEMU (`virt` with GICv2 and GICv3, `raspi4b`, UEFI);
+  Parallels and a real Pi 4 still to check (V1–V5)
 - Owner: @rarugitu
 - Milestone: M7 (Interrupts), after M6
 - Last updated: 2026-12-13
@@ -90,7 +91,7 @@ console_getc()                    kernel/console.c
 |----|----------|-------------|
 | GIC-1 | P0 | `drivers/gic.c`, GICv2: enable the distributor and the CPU interface, set the priority mask, and enable the timer's PPI (with a priority). Nothing else is enabled. |
 | GIC-2 | P0 | GICv3: wake this core's redistributor (`GICR_WAKER`), enable the timer's PPI in its SGI/PPI frame, enable system register access (`ICC_SRE_EL1`), the priority mask (`ICC_PMR_EL1`) and group 1 (`ICC_IGRPEN1_EL1`). |
-| GIC-3 | P0 | The GIC's version and addresses come from the board header (`BOARD_GIC_VERSION`, `BOARD_GICD_BASE`, `BOARD_GICC_BASE` or `BOARD_GICR_BASE`), or from the boot info record when the EFI loader found an ACPI MADT (boot info version 2). Their 2 MiB blocks are mapped as device memory (`mmu_add_region`, 0010). |
+| GIC-3 | P0 | The GIC's version and addresses come from the board header (`BOARD_GICD_BASE`, `BOARD_GICC_BASE`, `BOARD_GICR_BASE`; the version from the CPU, see the implementation notes), or from the boot info record when the EFI loader found an ACPI MADT (boot info version 2). Their 2 MiB blocks are mapped as device memory (`mmu_add_region`, 0010). |
 | GIC-4 | P0 | A boot line says what was found: `GIC: v3 at 0x08000000, the CPU sleeps when idle`, or `idle: no interrupt controller found, polling`. |
 | TMR-1 | P0 | `drivers/timer.c`: `timer_wake_in(microseconds)` and `timer_stop()`, on the EL1 virtual timer (`CNTV_*`, PPI 27; Q3). The tick is computed from `CNTFRQ_EL0`, which differs per machine: 54 MHz on a real Pi 4, 62.5 MHz in QEMU's `raspi4b`, 24 MHz in Parallels. When started at EL2 (the Pi), `CNTVOFF_EL2` is set to 0 before dropping to EL1, so the virtual counter equals the physical one. |
 
@@ -242,6 +243,128 @@ None. Q1–Q6 became D1–D6. (Kept below for the record.)
   **M7 budget 6,500** (recommended): room for both, with margin. (b) 6,000: tight. (c)
   Keep 5,500 and shrink something else first.
 
+## Implementation notes (M7): what it took to stop using 100% CPU
+
+The goal was one sentence: don't use a whole CPU core while waiting for a key. Getting
+there took more pieces than the `wfi` instruction itself. Each piece below says what was
+needed, why, and where it is, so a reader can see the whole chain.
+
+**Measured** (QEMU's CPU time over 2 s at the prompt, `tests/idle.txt`):
+
+| Machine | Before M7 | After M7 |
+|---------|-----------|----------|
+| QEMU `virt`, GICv2 | 100% | 5% |
+| QEMU `virt`, GICv3 (`gic-version=3`) | 100% | 6% |
+| QEMU `raspi4b` (four cores) | 400% | 5.5% |
+| `info` inside Heniek, any of these | — | `Idle : 98–99% of the time since boot` |
+
+### The chain, piece by piece
+
+1. **A timer that can wake the CPU** (TMR-1): `drivers/timer.h`, the EL1 virtual timer.
+   `timer_wake_in(us)` writes `CNTFRQ_EL0 × us / 1,000,000` ticks to `CNTV_TVAL_EL0` and
+   switches it on; `timer_stop()` switches it off. It is a header with three short inline
+   functions, not a `timer.c`: there was nothing left to put in a C file.
+2. **An interrupt controller that passes the timer on** (GIC-1, GIC-2): `drivers/gic.c`.
+   `wfi` only wakes up when an interrupt reaches the core, and the timer's interrupt goes
+   through the GIC first. Exactly one interrupt is switched on: PPI 27, the timer's.
+   - **GICv2** (QEMU `virt` by default, the Pi's GIC-400): distributor on, the timer's
+     interrupt enabled with a priority, CPU interface on with a priority mask. The
+     interrupt's *group* is left as it is: on QEMU (no security extensions) group 0 is what
+     a GICv2 hands to IRQs, and on the Pi the firmware already put everything in group 1.
+     Setting group 1 on QEMU would make `GICC_IAR` answer "spurious" (1022).
+   - **GICv3** (Parallels; QEMU `virt` with `gic-version=3`): this is what Parallels has,
+     and it works differently. The private interrupts (our timer) live in the core's own
+     *redistributor*, not the distributor; the CPU interface is system registers
+     (`ICC_*`), not memory. So: switch the distributor to v3 "affinity routing" (`ARE`),
+     find this core's redistributor by walking them and comparing `GICR_TYPER`'s affinity
+     with `MPIDR_EL1` (each is 128 KiB, or 256 KiB with `VLPIS`), wake it
+     (`GICR_WAKER.ProcessorSleep` off, wait for `ChildrenAsleep` to clear), enable the
+     timer there in group 1, then `ICC_SRE_EL1`, `ICC_PMR_EL1`, `ICC_IGRPEN1_EL1`.
+   - **Which version?** The MADT says (below). Without it, the CPU says:
+     `ID_AA64PFR0_EL1.GIC` is 1 only when a GICv3 CPU interface is present, and that
+     decides between the board header's GICC (v2) and GICR (v3) addresses.
+3. **Finding the GIC in Parallels** (GIC-3): Parallels publishes no memory map, only ACPI.
+   The EFI loader (`efi/loader.c`, `find_gic()`) reads the MADT ("APIC" table): the
+   distributor entry (type 0x0C: base, version), the redistributor range (0x0E), and the
+   first CPU interface entry (0x0B: GICv2's CPU interface, and a per-core GICR address
+   used if there's no 0x0E range). They travel to the kernel in the boot info record,
+   which grew four fields and is now **version 2** (`efi/boot_info.h`). The loader grew
+   by 349 bytes (4,944 of 6,144). The boot line says where the address came from:
+   `GIC: v3 at 0x08000000 (from ACPI's MADT), the CPU sleeps when idle`.
+4. **Board headers**: QEMU `virt` has GICD 0x0800_0000, GICC 0x0801_0000 and GICR
+   0x080A_0000 (both versions; the CPU picks); the Pi has GICD 0xFF84_1000 and GICC
+   0xFF84_2000. There is no `BOARD_GIC_VERSION`: the CPU tells us (point 2).
+   Parallels has no GIC addresses in its header: they come from the MADT.
+5. **Mapping**: the GIC is set up once, before the MMU is on, like PCI. Afterwards only
+   GICv2's CPU interface is used (by the interrupt handler, step two), so only that is
+   added with `mmu_add_region()`. The Pi's GIC-400 is just past its 24 MiB device area,
+   so it needs that region; `MAX_REGIONS` went from 4 to 6.
+6. **Proof that it works, before relying on it** (IDLE-5): `probe_read32()` (0010) checks
+   that something answers at the distributor (and redistributor) address. Then
+   `gic_init()` sets the timer to "now" and watches `ISR_EL1.I`, which shows a waiting
+   interrupt even while interrupts are masked. If it never shows, the next `wfi` would
+   sleep forever, so Heniek says `idle: the timer's interrupt doesn't arrive, polling`
+   and keeps polling. This check wasn't in the requirements; it makes a wrong address or
+   a firmware that keeps the interrupt "secure" harmless.
+7. **Sleeping** (IDLE-1, IDLE-2): `kernel/idle.c`, `cpu_idle()`: set the timer for 1 ms,
+   `wfi`, count the ticks slept. `console_getc()` calls it between key checks. One
+   difference from IDLE-1: instead of stopping the timer after `wfi`, it is set again for
+   the 10 ms user tick (step two), so the timer is always running when the kernel returns
+   to the program. Interrupts stay masked in the kernel, so no handler runs; `wfi` just
+   returns.
+8. **The `mouse` command** (IDLE-3): it asks the kernel for the pointer in a loop, so
+   idling in `console_getc()` alone didn't help it. `SYSCALL_MOUSE` now returns when the
+   state differs from what the previous call returned, or after 100 ms, sleeping
+   meanwhile.
+9. **The Pi's other three cores** (found while testing, not in the requirements):
+   `raspi4b` still used 302% after all of the above. Cores 1–3 never reach Heniek: the
+   firmware (and QEMU's stand-in for it) keeps them in a `wfe` loop that reads the "spin
+   table" (one 8-byte slot per core at 0xD8, 0xE0, 0xE8, 0xF0). On a real chip `wfe`
+   sleeps; QEMU treats it as "yield", so each waiting core used a whole host CPU.
+   `board/rpi4.c` now writes the address of `park_core` (`cpu/boot.S`) into slots 1–3 and
+   sends an event (`sev`). The cores jump there and sleep with `wfi`, which (with no
+   interrupt ever routed to them) is for good. This is how Linux starts those cores too
+   (the device tree's `cpu-release-addr`). `park_core` itself now uses `wfi` instead of
+   `wfe` for the same reason. GCC refuses C pointers into the first 4 KiB, so the slots
+   are written with an `str` instruction.
+10. **The idle figure** (IDLE-4): `struct system_info` gained `sleeps` and
+    `idle_permille`; `info` prints `Idle         : 98.3% of the time since boot`, or
+    `never: no interrupt controller, so the CPU polls`.
+
+### Step two: Ctrl+C stops a runaway program
+
+- **Interrupts in user mode only** (BRK-1, BRK-4): `enter_user()` now takes the
+  program's `SPSR` from C; with a working GIC it is 0x340 (IRQs unmasked), otherwise
+  0x3C0 as before. Taking any exception masks interrupts again, and the kernel never
+  unmasks them, so the kernel is never interrupted.
+- **The IRQ vector**: slot 9 ("lower EL, IRQ") used to panic; it now goes to
+  `user_interrupt_entry` (`cpu/usermode.S`), which shares the register saving and
+  restoring with system calls (`SAVE_USER_FRAME`, `return_to_user`).
+  `handle_user_interrupt()` (`kernel/idle.c`) acknowledges (`GICC_IAR`/`ICC_IAR1_EL1`),
+  ends the interrupt (`EOIR`) *before* anything else (the shell may restart), and re-arms
+  the 10 ms tick.
+- **Finding Ctrl+C without losing keys** (BRK-2): `kernel/console.c` got a 64-key queue.
+  On each tick `console_take_ctrl_c()` moves everything typed (UART and USB keyboard)
+  into it and takes out only Ctrl+C; the other keys wait for the program. `tests/stop.txt`
+  checks this: `echo kept` typed during `spin` runs in the restarted shell.
+  `[stopped by Ctrl+C]` comes from `user_program_stopped()` (`kernel/user_loader.c`).
+- **`spin`** (BRK-3) is in `user/commands.c`.
+
+### Tests
+
+- `tests/run.py` has the `% CPU < N` step (TST-31): `/proc/PID/stat` on Linux,
+  `ps -o time=` elsewhere, over 2 s, while still reading QEMU's output.
+- TST-31/32 are split by what each machine has: `tests/idle.txt` (prompt CPU, `info`) and
+  `tests/stop.txt` (serial Ctrl+C) need only a serial port, so they run on QEMU `virt`
+  (GICv2 and GICv3) and on the Pi kernel under `raspi4b` (TST-33). The CPU check during
+  `mouse`, and Ctrl+C from the USB keyboard, are in `tests/usb.txt`, which has the
+  devices.
+- TST-30: `make test` also runs `boot.txt`, `shell.txt`, `idle.txt`, `stop.txt` and
+  `usb.txt` on `-M virt,gic-version=3`. `tests/efi.txt` now requires the GIC to come from
+  the MADT, so the loader's parser is tested too.
+- Results: `qemu-virt` 29/29 and `rpi4` 12/12 case files, with clang and with GCC. The
+  kernel is 40,968 bytes (budget 65,536); 5,754 of 6,500 code lines.
+
 ## Verification tasks
 
 - [ ] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
@@ -252,7 +375,8 @@ None. Q1–Q6 became D1–D6. (Kept below for the record.)
   leaves the GIC usable from EL1 for non-secure interrupts.
 - [ ] V4: That Parallels takes the virtual CPU off the real one on `wfi` (V2 shows it).
 - [ ] V5: `CNTVOFF_EL2` on the Pi: set by the firmware, or garbage unless we set it.
-- [ ] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses.
+- [x] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses: yes, and the
+  timer's interrupt arrives there (`GIC: v2 at 0xff841000`, `tests/idle.txt`).
 
 ## References
 
@@ -274,3 +398,7 @@ None. Q1–Q6 became D1–D6. (Kept below for the record.)
   a missing GIC (IDLE-5), and each machine's timer frequency (TMR-1).
 - 2026-12-13: T8 explains why a 1 ms tick and not the devices' own interrupts (D2 kept,
   at the owner's request), and the alternatives list tickless and the in-between option.
+- 2026-12-13: Implemented (M7). Implementation notes added: the whole chain it took (timer,
+  GICv2 and GICv3, the MADT and boot info version 2, the delivery check, the key queue,
+  the `mouse` wait, parking the Pi's other cores), measurements, and where the code
+  differs from the requirements. V6 checked.

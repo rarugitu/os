@@ -10,7 +10,7 @@
  *
  * Memory map (the parts Heniek uses):
  *
- *   0x0201_0000  GICv3 interrupt controller (not used yet)
+ *   0x0201_0000  GICv3 interrupt controller (found in ACPI's MADT, PRD 0011)
  *   0x0211_0000  PL011 UART: the serial console (the same chip as QEMU virt)
  *   0x4000_0000  start of RAM, as on QEMU virt
  *   0x4008_0000  Heniek's kernel, copied here by the EFI loader

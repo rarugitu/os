@@ -1,0 +1,15 @@
+# idle.txt — Heniek sleeps when it has nothing to do (PRD 0011 TST-31, IDLE-4)
+# Serial only, so it runs on every QEMU machine: virt (GICv2 and GICv3) and raspi4b.
+< ^GIC: v\d at 0x[0-9a-f]{8}( \(from ACPI's MADT\))?, the CPU sleeps when idle$
+< ^> $
+
+# At the prompt the CPU sleeps between key checks: QEMU should be nearly idle.
+# Before M7 this was 100%: the kernel asked the UART for a key nonstop.
+% CPU < 25
+
+# `info` says how much of the time it slept (IDLE-4).
+> info
+< ^Idle         : \d+\.\d% of the time since boot$
+< ^> $
+> poweroff
+= 0

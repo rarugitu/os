@@ -128,6 +128,12 @@ static int command_info(int argc, char **argv)
     } else {
         printf("Screen       : none\n");
     }
+    if (info.sleeps) { /* PRD 0011 IDLE-4 */
+        printf("Idle         : %u.%u%% of the time since boot\n", info.idle_permille / 10,
+               info.idle_permille % 10);
+    } else {
+        printf("Idle         : never: no interrupt controller, so the CPU polls\n");
+    }
     return 0;
 }
 
@@ -258,6 +264,22 @@ static int command_mouse(int argc, char **argv)
     return 0;
 }
 
+/*
+ * spin: loop forever, doing nothing, to show that Ctrl+C stops a program
+ * stuck in a loop (PRD 0011 BRK-3). The kernel's 10 ms tick interrupts it,
+ * sees the Ctrl+C, and starts the shell again (kernel/idle.c).
+ */
+static int command_spin(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    printf("Spinning forever; press Ctrl+C to stop.\n");
+    for (;;) {
+        /* nothing: C promises a loop like this one really runs forever */
+    }
+    return 0; /* never reached, but GCC asks for it */
+}
+
 #ifdef TEST_SYSCALLS
 /*
  * sctest: call the kernel with bad arguments on purpose and print what it
@@ -319,6 +341,7 @@ const struct command commands[] = {
     {"peek", "peek ADDR [N]", "hexdump N bytes (default 64) at ADDR", command_peek},
     {"fault", "fault KIND", "break a rule: kread kwrite kexec priv dev", command_fault},
     {"mouse", "mouse", "show the mouse pointer and buttons, until a key", command_mouse},
+    {"spin", "spin", "loop forever, until Ctrl+C", command_spin},
 #ifdef TEST_SYSCALLS
     {"sctest", "sctest", "test the kernel's system-call checks", command_sctest},
 #endif

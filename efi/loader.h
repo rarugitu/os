@@ -41,6 +41,19 @@ const uint8_t *find_xsdt(void);
 #define MCFG_START_BUS   10
 #define MCFG_END_BUS     11
 
+/* MADT ("APIC"), the interrupt controller: after the header and 8 bytes,
+ * entries of (type, length, ...). The three about the GIC, and where their
+ * addresses are inside them (ACPI 6.5, 5.2.12.14-17). */
+#define MADT_FIRST_ENTRY 44
+#define MADT_GICC        0x0b /* one per core: its CPU interface */
+#define MADT_GICD        0x0c /* the distributor, and the GIC's version */
+#define MADT_GICR        0x0e /* a range of GICv3 redistributors */
+#define GICC_BASE        32
+#define GICC_GICR_BASE   60   /* GICv3, if there are no MADT_GICR entries */
+#define GICD_BASE        8
+#define GICD_VERSION     20
+#define GICR_BASE        4
+
 /* The Graphics Output Protocol's GUID (efi/loader.c). */
 extern const uint8_t gop_guid[16];
 
