@@ -7,7 +7,8 @@
 #
 # The job runs twice in parallel (a "matrix"): once with the LLVM toolchain
 # (clang + ld.lld, the default) and once with the GNU toolchain (gcc +
-# binutils), so the code keeps building with both (CI-2).
+# binutils), so the code keeps building with both (CI-2). A final job named
+# "ci" sums them up into the single check that `main` requires.
 #
 # GitHub only looks for workflows in .github/workflows/, which is why this
 # file is allowed to be nested deeper than the usual one-level rule (LAY-1).
@@ -112,3 +113,21 @@ jobs:
             build/qemu-virt/kernel.elf
             build/qemu-virt/kernel.bin
           if-no-files-found: error
+
+  # One summary check called "ci", which the branch rules for `main` require.
+  # The matrix above produces one check per toolchain ("build-test (llvm)",
+  # "build-test (gnu)"). This job waits for all of them and passes only if
+  # every one passed, so the branch rule doesn't need updating when the
+  # matrix changes.
+  ci:
+    name: ci
+    needs: build-test
+    # Run even when build-test failed: a skipped job would count as "passed"
+    # for the branch rule, letting a broken PR merge.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All builds and tests passed
+        run: |
+          echo "build-test result: ${{ needs.build-test.result }}"
+          test "${{ needs.build-test.result }}" = success
