@@ -1,6 +1,6 @@
 # 0007 — Running under Parallels Desktop
 
-- Status: Implemented (M5); the check in a real Parallels VM is still to do
+- Status: Implemented (M5); verified on Parallels Desktop Standard on an M5 Mac (2026-12-13)
 - Owner: @rarugitu
 - Milestone: M5 (Parallels)
 - Last updated: 2026-12-13
@@ -181,7 +181,7 @@ contains `user.bin`.
 - **Hand-off:** the loader cleans its own image to memory, cleans and invalidates the
   kernel and user blocks, turns the MMU and caches off at the current EL, invalidates the
   blocks again (lines fetched speculatively), then jumps. QEMU doesn't model caches, so
-  only a real Parallels VM can fully confirm this.
+  only a real Parallels VM can confirm this: it worked there (V6, first boot and reboots).
 - **Size:** the loader is 3.9 KiB without the kernel, about 1.5 KiB of which is
   `lib/printf.c`. That leaves little room under the 4 KiB budget (D4).
 - **Not done:** HOST-4 (`prlctl` automation for Pro/Business) can't be tested without
@@ -220,20 +220,27 @@ None at the moment.
 
 ## Verification tasks
 
-- [ ] V1: Confirm the reported hardware facts on our Parallels version (PL011 at
-  `0x0211_0000`, DBG2 present, no SPCR, PSCI via `smc`), using a debug build of the loader (EFI-8).
-- [ ] V2: Find the RAM base and a free, 2 MiB-aligned 4 MiB region for the kernel and user
-  blocks; pick `KERNEL_BASE` and `USER_BASE`.
-- [ ] V3: Which boot medium does Parallels boot from the default `\EFI\BOOT\BOOTAA64.EFI`
-  path, and how can `make` build it on macOS without extra installs (`hdiutil`,
-  `newfs_msdos`, or a small Python FAT writer)?
+Results from the first real run (2026-12-13, Parallels Desktop Standard on an M5 Mac):
+the ISO booted, the loader handed over, and the shell worked over the socket serial port.
+`info` showed `MIDR_EL1 410f0000`: Parallels reports a generic Arm CPU (implementer
+`0x41`, part `0x000`), not the Apple core.
+
+- [x] V1: The PL011 at `0x0211_0000` works, and the DBG2 table reports the same address
+  (the loader's check passed). PSCI via `smc` works (V6). Not checked: whether an SPCR table exists.
+- [x] V2: RAM starts at `0x4000_0000`, and `AllocateAddress` got
+  `0x4008_0000–0x403F_FFFF`, so `KERNEL_BASE` and `USER_BASE` are the same as on QEMU `virt`.
+- [x] V3: The ISO (`heniek.iso`, El Torito EFI entry) boots from Parallels' "install
+  from an image file" wizard. It's built by `tools/make_boot_image.py` with no extra installs.
 - [ ] V3a: Does Parallels re-read a boot image that changed in place while the VM was off,
   or does it cache it? If it caches it, `make parallels` must reattach the image some other way.
-- [ ] V4: In **Parallels Standard**'s UI: can an "Other OS" ARM VM use a **socket**-backed
-  serial port (otherwise: an output file, with input lost), and does it boot EFI without
-  Secure Boot? For Pro/Business (HOST-4): the exact `prlctl create` / `prlctl set` options.
-- [ ] V5: The exception level when the loader starts, on an M1/M2 Mac and on an M3/M4 Mac.
-- [ ] V6: Do PSCI `SYSTEM_OFF` and `SYSTEM_RESET` stop and restart the VM?
+- [x] V4: Yes: in Parallels Standard, an ARM VM can have a **socket**-backed serial port
+  (`/tmp/heniek-serial.sock`, mode Server), and `make parallels` connects to it both ways.
+  It boots EFI as created by the wizard. Still open: the `prlctl` options for
+  Pro/Business (HOST-4).
+- [x] V5: On an **M5** Mac, the loader starts at **EL1**: the banner has no "started at
+  EL2" line. Not yet tried on M1–M4 Macs. The loader and kernel handle both levels.
+- [x] V6: Yes: `poweroff` (PSCI `SYSTEM_OFF`) switches the VM off, and `reboot`
+  (`SYSTEM_RESET`) restarts it through the firmware and the loader, back to the banner.
 - [ ] V8: Does `open <vm>.pvm` (or `open -a "Parallels Desktop" <vm>.pvm`) start a stopped
   VM on Standard, so `make parallels` can boot it without a click? If not, `make parallels`
   asks the user to press Start and waits for the socket.
@@ -260,6 +267,7 @@ None at the moment.
 ## Changelog
 
 - 2026-12-13: Initial draft.
+- 2026-12-13: Verified on a real VM (Parallels Desktop Standard, M5 Mac): V1–V6 done; V3a, V8 and the M1–M4 part of V5 still open.
 - 2026-12-13: Implemented in M5 and tested under QEMU + edk2; see the implementation notes.
 - 2026-12-13: Decided D3–D7: a hand-written PE/COFF header, the budgets, Parallels Standard
   with a one-time manual setup, boot medium chosen by V3, and the name "M5: Parallels".
