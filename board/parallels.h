@@ -38,6 +38,10 @@
 /* An address the page tables leave unmapped, for the data-abort test. */
 #define BOARD_UNMAPPED_ADDRESS 0x48000000UL
 
+/* The screen (PRD 0009): the VM's window. The EFI loader asks the UEFI
+ * firmware for its framebuffer and passes it in the boot info record. */
+#define BOARD_SCREEN_FROM_BOOT_INFO 1
+
 /* PSCI conduit (board/psci.c): Parallels' firmware tables say smc. */
 #define BOARD_PSCI_USES_SMC 1
 

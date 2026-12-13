@@ -24,6 +24,9 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 | `crash_abort.txt` | `KERNEL_TEST=abort` | a bad kernel memory access is reported |
 | `crash_stack.txt` | `KERNEL_TEST=stack` | a kernel stack overflow hits the guard page (M3) |
 | `efi.txt` | normal, inside the EFI loader, under QEMU + UEFI firmware | the UEFI boot path (M5); `boot_el2.txt` also runs with the firmware at EL2 |
+| `efi_screen.txt` | the same, with a display (`-device ramfb`) | the screen through GOP and the boot info record, as in Parallels (M6) |
+| `screen.txt` | normal, Pi only | the HDMI screen: banner, echo, fault reports, scrolling (M6) |
+| `noscreen.txt` | `KERNEL_TEST=noscreen`, Pi only | the GPU refuses a screen: "Screen: none", the serial shell still works (M6) |
 
 Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
 (add `--verbose` to see each step). `make test` passes the right QEMU command for you.
@@ -35,7 +38,13 @@ Run by hand: `python3 tests/run.py --cmd "<qemu command>" tests/shell.txt`
     > TEXT               type TEXT and press Enter (sends TEXT + "\r")
     ~ TEXT               type TEXT exactly, after decoding escapes like \x7f \x03 \r \\
     = N                  wait for QEMU to exit and check that its exit status is N
+    ? REGEX              wait until REGEX appears on the guest's screen (QEMU screenshots)
 
 Regexes use Python's `re.MULTILINE`, and `\r` is removed from the output first, so
 `^` and `$` match line starts and ends. A whole file must finish within 30 s.
 End each file with `> poweroff` and `= 0`, so a hang counts as a failure (TST-5).
+
+`?` steps read the screen instead of the serial port: the runner opens QEMU's monitor,
+takes a screenshot, and turns it into text with `tools/screen_text.py`, one line per row
+of characters, again and again until the regex matches. `\Z` matches the end of the
+bottom row, so `^last line$\n> ?\Z` checks what's at the bottom of the screen.

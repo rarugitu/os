@@ -26,17 +26,6 @@
 #include "efi/efi.h"
 #include "efi/loader.h"
 
-/* GOP's GUID, as bytes in memory (9042a9de-23dc-4a38-96fb-7aded080516a). */
-static const uint8_t gop_guid[16] = {0xde, 0xa9, 0x42, 0x90, 0xdc, 0x23, 0x38, 0x4a,
-                                     0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a};
-
-/* MCFG: after the header, 8 reserved bytes, then one 16-byte entry per
- * PCI segment: ECAM base address (8), segment (2), first bus, last bus. */
-#define MCFG_FIRST_ENTRY 44
-#define MCFG_ENTRY_SIZE  16
-#define MCFG_START_BUS   10
-#define MCFG_END_BUS     11
-
 /* ECAM ("enhanced configuration access"): each PCI function's 4 KiB of
  * configuration registers sit at base + (bus << 20 | device << 15 | function << 12). */
 #define ECAM_BUS_SHIFT      20

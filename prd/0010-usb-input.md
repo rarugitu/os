@@ -200,6 +200,12 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
   Parallels ARM VMs to keep the keyboard working. In Linux that quirk means "broken MSI
   interrupts". Heniek polls and never uses MSI, so it isn't affected, but it's a hint that
   Parallels' xHCI has rough edges: the hand-over (USB-7) and every wait need timeouts.
+- **T8, addresses above 512 GiB:** under QEMU + edk2, the firmware puts the xHCI's 64-bit
+  BAR at `0x80_0000_4000` (512 GiB), just beyond Heniek's 39-bit address space (cpu/mmu.c,
+  `T0SZ` = 25). TST-25 needs either a wider address space (40 bits, which with 4 KiB pages
+  means two level-1 tables side by side, or a level-0 table) or moving that BAR below 4 GiB. Parallels' BAR (`0x1401_1000`)
+  and the Pi's window (T4) are fine. The ECAM address already reaches the kernel in the
+  boot info record (0009, implemented).
 - **T7, size for Parallels:** the loader grows by the MCFG lookup (about 20 lines; the GOP
   part is 0009's). The kernel grows by PCI-5 (about 30 lines), USB-7 (about 25) and HID-7
   (about 120) and USB-8 (about 60). That still fits 5,500 lines.

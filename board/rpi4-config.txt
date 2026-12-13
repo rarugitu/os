@@ -15,3 +15,9 @@ dtoverlay=disable-bt
 # Fix the UART's input clock at 48 MHz. board/rpi4.h's BOARD_UART_CLOCK
 # relies on this to compute the 115200 baud divisor (PRD 0004 D2).
 init_uart_clock=48000000
+
+# The screen (PRD 0009 SCR-10). Drive HDMI even when no monitor answers at
+# power-on, so a monitor switched on later still shows Heniek's console.
+hdmi_force_hotplug=1
+# Skip the firmware's rainbow splash: the first thing on screen is Heniek.
+disable_splash=1

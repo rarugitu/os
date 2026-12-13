@@ -28,6 +28,7 @@
 #include "cpu/cpu.h"
 #include "kernel/kernel.h"
 #include "kernel/user.h"
+#include "drivers/screen.h"
 
 /*
  * Exception Class values we know by name. Anything else is printed as a
@@ -95,6 +96,7 @@ __attribute__((noreturn)) void exception_panic(uint64_t vector_slot, struct trap
     uint64_t far = read_sysreg(far_el1);
     unsigned int ec = esr_exception_class(esr);
 
+    screen_set_colour(COLOUR_ERROR); /* red on the screen (SCR-11) */
     kprintf("\n*** KERNEL PANIC: unexpected exception ***\n");
     kprintf("  vector : %s (%s)\n", slot_kinds[vector_slot % 4], slot_origins[vector_slot / 4]);
     kprintf("  ESR_EL1: %016lx  EC=0x%02x (%s)\n", esr, ec, exception_class_name(ec));

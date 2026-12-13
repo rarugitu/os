@@ -1,0 +1,28 @@
+# efi_screen.txt — the screen through UEFI, like in Parallels (PRD 0009 TST-24)
+#
+# QEMU runs edk2 with a plain framebuffer device (-device ramfb). The EFI
+# loader finds it through the firmware's Graphics Output Protocol, switches
+# to the biggest mode up to 1920x1080 (here 1024x768, the same as Parallels),
+# and passes it to the kernel in the boot info record.
+
+< ^Its console: the serial port, and this screen \(1024x768\) once it starts\.$
+< ^Screen: 1024x768 pixels, 128x48 characters\.$
+< ^> $
+# the kernel cleared the loader's messages: the banner is on the top row (PAR-6)
+? \A\S*Heniek \S+ \(EL1, timer \d+ Hz\)$
+? ^Screen: 1024x768 pixels, 128x48 characters\.$
+
+> info
+< ^Screen +: 1024x768, 32 bpp, 128x48 characters$
+? ^Screen +: 1024x768, 32 bpp, 128x48 characters$
+
+> fault kread
+< ^\[user fault: EC=0x24
+? ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=40080000 
+
+# 80 rows of hexdump scroll the screen; the prompt is on the bottom row
+> peek 0x40200000 1280
+< ^402004f0:
+? ^402004f0: [0-9a-f]{8} .*\n> ?\Z
+> poweroff
+= 0

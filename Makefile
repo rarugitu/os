@@ -3,6 +3,7 @@
 # Everyday commands:
 #   make            build the kernel for the default board (qemu-virt)
 #   make run        build and boot it in QEMU (quit QEMU with Ctrl-A, then x)
+#   make run-screen the same, with a window showing Heniek's screen (PRD 0009)
 #   make test       boot it headless and run the automated tests
 #   make gdb        boot paused, waiting for a debugger
 #   make size       check the image against the size budget (PRD 0000)
@@ -19,6 +20,7 @@
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
+#                             (noscreen, Pi only: the GPU refuses a screen)
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
 #   LOADER_DEBUG=1            the EFI loader runs efi/probe.c first: it reports the
 #                             ACPI tables, screen modes, PCI and USB devices
@@ -105,7 +107,7 @@ else ifeq ($(BOARD),rpi4)
   # The Pi's firmware loads "kernel8.img" (a flat binary) at 0x80000 (RPI-1).
   KERNEL_BASE  := 0x80000
   USER_BASE    := 0x200000
-  BOARD_SRCS   := drivers/watchdog.c
+  BOARD_SRCS   := drivers/watchdog.c drivers/mailbox.c
   BIN_NAME     := kernel8.img
   IMAGE_NAME   := kernel8.img
   QEMU_MACHINE := -M raspi4b
@@ -178,7 +180,10 @@ KERNEL_SRCS := \
 	cpu/usermode.S \
 	board/$(BOARD).c \
 	drivers/uart.c \
+	drivers/framebuffer.c \
+	drivers/screen.c \
 	kernel/main.c \
+	kernel/boot_info.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/syscall.c \
@@ -187,6 +192,7 @@ KERNEL_SRCS := \
 	kernel/user_image.S \
 	lib/printf.c \
 	lib/string.c \
+	lib/font.c \
 	$(BOARD_SRCS)
 
 # The shell: a separate program (runs at EL0). lib/ is compiled for both.
@@ -233,7 +239,7 @@ EFI_OBJS    := $(patsubst %,$(BUILD)/efi-side/%.o,$(basename $(EFI_SRCS)))
 # Build rules
 # ---------------------------------------------------------------------------
 
-.PHONY: all run gdb test size loc lint clean sdcard boot-files image image-check usb efi parallels parallels-setup
+.PHONY: all run run-screen gdb test size loc lint clean sdcard boot-files image image-check usb efi parallels parallels-setup
 
 all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 
@@ -359,6 +365,21 @@ run: all
 	$(if $(NO_QEMU),$(error $(NO_QEMU)))
 	$(QEMU) $(QEMU_COMMON) -nographic -kernel $(QEMU_IMAGE)
 
+# With a window for the screen; the serial console stays in your terminal
+# (mon:stdio: Ctrl-A then x quits, as with `make run`). On the Pi, QEMU
+# emulates the GPU's framebuffer. On qemu-virt the screen only exists when
+# started through UEFI, so this boots the EFI loader with a simple display
+# device (ramfb), like `make test` does (PRD 0009 TST-24).
+run-screen: all
+	$(if $(NO_QEMU),$(error $(NO_QEMU)))
+ifeq ($(BOARD),qemu-virt)
+	$(if $(EDK2_FIRMWARE),,$(error no UEFI firmware for QEMU found: install qemu-efi-aarch64 or set EDK2_FIRMWARE))
+	$(MAKE) --no-print-directory efi
+	$(subst -display none,,$(subst -serial stdio -monitor none,-serial mon:stdio,$(call EFI_QEMU,-M virt))) -device ramfb
+else
+	$(QEMU) $(QEMU_COMMON) -serial mon:stdio -kernel $(QEMU_IMAGE)
+endif
+
 # Start paused (-S) with a GDB server on port 1234 (-s).
 gdb: all
 	$(if $(NO_QEMU),$(error $(NO_QEMU)))
@@ -412,6 +433,13 @@ test: all
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-abort/$(IMAGE_NAME)" tests/crash_abort.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-stack/$(IMAGE_NAME)" tests/crash_stack.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/$(IMAGE_NAME)" tests/syscalls.txt
+ifeq ($(BOARD),rpi4)
+	@# The HDMI screen, read back with screenshots (PRD 0009 TST-15, TST-16),
+	@# and a GPU that refuses to give us one (TST-17).
+	$(MAKE) --no-print-directory KERNEL_TEST=noscreen all
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" tests/screen.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-noscreen/$(IMAGE_NAME)" tests/noscreen.txt
+endif
 ifeq ($(BOARD),qemu-virt)
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
@@ -421,6 +449,9 @@ ifneq ($(EDK2_FIRMWARE),)
 	$(MAKE) --no-print-directory efi
 	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt)" tests/efi.txt
 	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt$(,)virtualization=on)" tests/boot_el2.txt
+	@# With a plain framebuffer device, as in Parallels: the screen through
+	@# GOP and the boot info record (PRD 0009 TST-24).
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt) -device ramfb" tests/efi_screen.txt
 else
 	@echo "NOTE: no UEFI firmware for QEMU found, so the EFI loader tests were skipped."
 	@echo "      Install qemu-efi-aarch64 (Debian/Ubuntu) or set EDK2_FIRMWARE=<path>."

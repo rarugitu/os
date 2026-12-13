@@ -122,6 +122,12 @@ static int command_info(int argc, char **argv)
     } else {
         printf("This shell   : EL%u, inside the kernel\n", info.caller_el);
     }
+    if (info.screen_width != 0) {
+        printf("Screen       : %ux%u, 32 bpp, %ux%u characters\n", info.screen_width,
+               info.screen_height, info.screen_columns, info.screen_rows);
+    } else {
+        printf("Screen       : none\n");
+    }
     return 0;
 }
 

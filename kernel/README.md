@@ -8,7 +8,8 @@ when something goes wrong.
 |------|--------------|
 | `main.c` | **Start here.** `kmain()`, the first C function, called by `cpu/boot.S`. |
 | `kernel.h` | Things the whole kernel uses: `kprintf()`, `panic()`, boot facts. |
-| `console.c` | `kprintf()`: formatted printing to the serial console. |
+| `console.c` | `kprintf()` and `console_putc()`: every character goes to the serial port and the screen. |
+| `boot_info.c` | Checks and keeps the record the EFI loader passes in `x0` (the screen, PCIe). |
 | `panic.c` | `panic()`: report an impossible situation and halt. |
 | `user_loader.c` | Copies the shell into user memory, starts it at EL0, restarts it after a fault or exit. |
 | `user_image.S` | Embeds the separately built shell (`user.bin`) in the kernel image. |

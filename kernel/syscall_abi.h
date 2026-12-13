@@ -49,6 +49,10 @@ struct system_info {
     uint64_t uart_base;     /* address of the serial port's registers (kernel-only!) */
     uint32_t caller_el;     /* Exception Level of the program asking */
     uint32_t kernel_el;     /* Exception Level of the kernel */
+    uint32_t screen_width;  /* the screen in pixels (32 bits each), or 0 if none */
+    uint32_t screen_height;
+    uint32_t screen_columns; /* the screen in characters */
+    uint32_t screen_rows;
 };
 #endif /* __ASSEMBLER__ */
 

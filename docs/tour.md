@@ -417,3 +417,69 @@ every computer, from a Pi to a PC with UEFI (chapter 5).
 **Try it:** `make image-check BOARD=rpi4` checks the image with Linux's own tools
 (`sfdisk`, `fsck.vfat`, `mtools`), then boots the kernel copied back out of it.
 To write a stick, see [`docs/usb.md`](usb.md).
+
+## Chapter 7 (M6, part 2): text on a screen
+
+Until now every character went to the serial port. From M6 on, the same characters
+also appear on a screen: the Pi's HDMI monitor, or the Parallels window. Open
+[`drivers/screen.c`](../drivers/screen.c) alongside.
+
+### 1. A framebuffer is just memory
+
+A **framebuffer** is a block of memory with one 32-bit word per pixel, line after line.
+Something else (the Pi's GPU, or the VM's graphics card) reads it 60 times a second and
+sends it to the display. To make a pixel white, write `0x00ffffff` to its word: that's
+all "graphics" is at this level.
+
+```
+pixel (x, y) is the word at   pixels + y * pixels_per_line + x
+```
+
+`pixels_per_line` can be bigger than the visible width: lines may be padded.
+
+### 2. Where the framebuffer comes from
+
+There's no standard place: each machine has its own way, and
+[`drivers/framebuffer.c`](../drivers/framebuffer.c) has both of ours.
+
+- **On the Pi**, the GPU owns the display, so we *ask* it, through the **mailbox**
+  ([`drivers/mailbox.c`](../drivers/mailbox.c)): we write a message in RAM ("1920×1080,
+  32 bits per pixel, please allocate a buffer, and how long is a line?"), post its
+  address, and wait for the GPU to write its answers into the same message. Because the
+  GPU reads RAM directly while our CPU works through its caches, the message's cache lines
+  are cleaned before sending and invalidated before reading the answer.
+- **Under UEFI** (Parallels, or QEMU with edk2), the firmware already set up a screen,
+  and its **Graphics Output Protocol** (GOP) says where it is. But the firmware is gone
+  once the kernel runs, so the EFI loader asks, and writes the answer into a small
+  **boot info** record just below the kernel ([`efi/boot_info.h`](../efi/boot_info.h)).
+  It passes the record's address in `x0`; `cpu/boot.S` keeps it, and
+  [`kernel/boot_info.c`](../kernel/boot_info.c) checks it before believing it.
+
+### 3. Drawing text
+
+A **font** is a picture per character. Ours ([`lib/font.c`](../lib/font.c), Spleen) is
+8×16 pixels, one byte per row:
+
+```
+0x7c  .#####..
+0xc6  ##...##.        to draw 'A' at column x, row y of the text grid:
+0xfe  #######.        for each of its 16 rows, for each of the 8 bits:
+0xc6  ##...##.          write the text colour where the bit is 1, black where it's 0
+```
+
+The screen keeps a **grid** of the characters it shows. To scroll, it moves the grid up
+one row and redraws everything from it. It never reads the framebuffer, which is mapped
+**uncached** ([`cpu/mmu.c`](../cpu/mmu.c), a third memory type in MAIR): every write goes
+straight to memory, where the GPU can see it.
+
+### 4. Testing what you can't see
+
+CI has no monitor, so the tests take **screenshots**. `? REGEX` steps in a case file ask
+QEMU for one (`screendump`), and [`tools/screen_text.py`](../tools/screen_text.py) turns
+it back into text by matching each 8×16 cell against the same font: no guessing, an exact
+match or nothing.
+
+**Try it:** `make run-screen BOARD=rpi4` opens a QEMU window with the Pi's screen, and
+`make run-screen` does the same for QEMU virt through UEFI. Type in the terminal and
+watch the window. [`docs/parallels.md`](parallels.md) shows the real thing in a Parallels
+window.

@@ -14,7 +14,7 @@
  *   4. Point the stack pointer at our stack (BOOT-4).
  *   5. Zero the .bss section (BOOT-5).
  *   6. Install the exception vector table (EXC-1).
- *   7. Call kmain(boot_el) in kernel/main.c.
+ *   7. Call kmain(boot_el, x0 as we found it) in kernel/main.c.
  *
  * Words you'll meet:
  *   EL     Exception Level: the CPU's privilege level. EL0 = user programs,
@@ -53,6 +53,11 @@
     .section .text.boot, "ax"
     .global _start
 _start:
+    /* Whoever started us may have left something in x0. From the EFI loader
+     * it's the address of a boot info record (efi/boot_info.h); elsewhere a
+     * device tree address, or 0. Keep it in x20 for kmain (PRD 0009 PAR-3). */
+    mov     x20, x0
+
     /* ---- Step 1: only core 0 continues (BOOT-2) ----------------------
      * On a multi-core chip, every core may start running this code.
      * Heniek is single-core, so the others go to sleep forever.
@@ -128,8 +133,10 @@ zero_bss_done:
     isb
 
     /* ---- Step 7: into C ----------------------------------------------
-     * By the AArch64 calling convention, the first argument goes in x0. */
-    mov     x0, x19                 // kmain(boot_el)
+     * By the AArch64 calling convention, the first argument goes in x0,
+     * the second in x1. */
+    mov     x0, x19                 // kmain(boot_el, boot_info_address)
+    mov     x1, x20
     bl      kmain                   // bl = "branch with link" (a call)
 
     /* kmain should never return. If it does, fall through and sleep. */

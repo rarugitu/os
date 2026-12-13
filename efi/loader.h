@@ -33,6 +33,17 @@ const uint8_t *find_xsdt(void);
 #define ACPI_HEADER_SIZE 36 /* every ACPI table starts with 36 bytes of header */
 #define ACPI_LENGTH      4  /* header: the table's length in bytes, signature included */
 
+/* MCFG, where PCIe's configuration space is: after the header, 8 reserved
+ * bytes, then one 16-byte entry per PCI segment: ECAM base address (8 bytes),
+ * segment (2), first bus (1), last bus (1). */
+#define MCFG_FIRST_ENTRY 44
+#define MCFG_ENTRY_SIZE  16
+#define MCFG_START_BUS   10
+#define MCFG_END_BUS     11
+
+/* The Graphics Output Protocol's GUID (efi/loader.c). */
+extern const uint8_t gop_guid[16];
+
 static inline uint64_t read_u64(const void *p)
 {
     uint64_t value;

@@ -12,6 +12,8 @@ line budget.
 | `make_disk_image.py` | `make image BOARD=rpi4` | Turns the Pi's boot files into a ready-to-write disk image: an MBR partition table plus a FAT32 file system with long file names, byte-for-byte reproducible (PRD 0008). |
 | `write_image.py` | `make usb DISK=...` | Writes that image to a USB stick after checking it's an external, removable disk that isn't the system disk, and asking you to confirm (PRD 0008 WR-2 to WR-5). |
 | `parallels.py` | `make parallels`, `make parallels-setup` | Prints the one-time Parallels VM setup, starts the VM, and connects your terminal (or the test runner) to its serial socket. |
+| `screen_text.py` | `make test` (`? REGEX` steps) | Turns a QEMU screenshot of Heniek's screen back into text, cell by cell, by exact match against `lib/font.c` (PRD 0009 TST-15). |
+| `make_font.py` | by hand | Converts the Spleen 8×16 BDF font into `lib/font.c`. Only needed to change the font. |
 | `check_headers.py` | `make lint` | Checks the rules from PRD 0006: every source file starts with a header comment (COM-1), no unnamed hex constants outside `board/*.h` (COM-4), no files nested too deeply (LAY-1), and a `README.md` in every code directory (LAY-2). |
 
 Run them by hand from the repository root:

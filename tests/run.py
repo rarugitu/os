@@ -29,6 +29,7 @@ Case file format (one step per line)
     ~ TEXT               type TEXT exactly; Python escapes like \\x7f \\r \\x03 \\\\
                          are decoded first, and no Enter is added
     = N                  wait for QEMU to exit, and check its exit status is N
+    ? REGEX              wait until REGEX appears on the guest's SCREEN (see below)
 
 The single space after the marker is only a separator: everything after it
 (including trailing spaces) is the TEXT or REGEX. A line containing only ">"
@@ -43,6 +44,18 @@ old output twice. Regexes use re.MULTILINE: `^` and `$` match at line starts and
 ends. Note that `$` also matches at the very end of what has arrived so far,
 which is handy for prompts that don't end with a newline.
 
+Reading the screen (`?` steps, PRD 0009 TST-15)
+-----------------------------------------------
+If a case file has `?` steps, the runner also opens QEMU's "monitor" (a
+control console) on a Unix socket, by adding a `-monitor unix:...` option to
+the QEMU command. For each `?` step it asks the monitor for a screenshot
+(`screendump`), turns the pixels back into text with tools/screen_text.py,
+and searches that text, again and again until the regex matches or the step
+times out. The text is the whole screen, one line per character row, with
+trailing spaces removed; `^` and `$` match at each row, and `\\Z` at the end
+of the bottom row. Unlike `<` steps, `?` steps always look at the screen as
+it is now, not "after the previous match".
+
 Who calls it: the Makefile's `test` target, locally and in CI.
 Standard library only (PRD 0003 decision D1); works with `python3 -I`.
 """
@@ -53,9 +66,15 @@ import os
 import re
 import selectors
 import shlex
+import socket
 import subprocess
 import sys
+import tempfile
 import time
+
+# tools/screen_text.py reads screenshots. Found by path, so `python3 -I` works.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import screen_text  # noqa: E402  (must come after the path is set)
 
 # How long to wait, by default, for one step and for a whole case file (TST-1).
 DEFAULT_STEP_TIMEOUT = 5.0
@@ -63,6 +82,9 @@ DEFAULT_FILE_TIMEOUT = 30.0
 
 # How long to give QEMU to exit politely before we force it to stop.
 KILL_GRACE_SECONDS = 2.0
+
+# `?` steps: how long to wait between two screenshots.
+SCREEN_POLL_SECONDS = 0.3
 
 
 class CaseError(Exception):
@@ -75,7 +97,7 @@ class Step:
     def __init__(self, number, line_number, marker, argument, source):
         self.number = number  # 1 for the first step, 2 for the second, ...
         self.line_number = line_number  # where it is in the file, for messages
-        self.marker = marker  # one of '<', '>', '~', '='
+        self.marker = marker  # one of '<', '>', '~', '=', '?'
         self.argument = argument  # the text after the marker, already prepared
         self.source = source  # the original line, for error messages
 
@@ -111,7 +133,7 @@ def parse_case_file(path):
             raise CaseError(f"{path}:{line_number}: expected a space after '{marker}'")
 
         where = f"{path}:{line_number}"
-        if marker == "<":
+        if marker in "<?":
             try:
                 argument = re.compile(rest, re.MULTILINE)
             except re.error as err:
@@ -127,7 +149,7 @@ def parse_case_file(path):
             except ValueError:
                 raise CaseError(f"{where}: '=' needs a whole number, got {rest!r}")
         else:
-            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = or #)")
+            raise CaseError(f"{where}: unknown marker {marker!r} (use < > ~ = ? or #)")
 
         steps.append(Step(len(steps) + 1, line_number, marker, argument, line))
     return steps
@@ -223,6 +245,68 @@ class Qemu:
         self.selector.close()
 
 
+class Monitor:
+    """
+    QEMU's human monitor ("HMP") on a Unix socket, used for screenshots.
+    We type a command, then read until the next "(qemu) " prompt, which
+    QEMU prints once the command has finished.
+    """
+
+    PROMPT = b"(qemu) "
+
+    def __init__(self, folder):
+        self.socket_path = os.path.join(folder, "monitor.sock")
+        self.screenshot_path = os.path.join(folder, "screen.ppm")
+        self.connection = None
+
+    def qemu_options(self):
+        """The QEMU options that create the socket (wait=off: don't wait for us)."""
+        return ["-monitor", f"unix:{self.socket_path},server=on,wait=off"]
+
+    def read_prompt(self, deadline):
+        received = b""
+        while not received.endswith(self.PROMPT):
+            self.connection.settimeout(max(0.01, deadline - time.monotonic()))
+            try:
+                chunk = self.connection.recv(4096)
+            except socket.timeout:
+                raise CaseError("QEMU's monitor didn't answer")
+            if not chunk:
+                raise CaseError("QEMU's monitor closed the connection")
+            received += chunk
+
+    def screen_lines(self, deadline):
+        """Take a screenshot and return the text on it."""
+        if self.connection is None:
+            self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.connection.connect(self.socket_path)
+            self.read_prompt(deadline)  # the greeting ends with the first prompt
+        self.connection.sendall(f"screendump {self.screenshot_path}\n".encode())
+        self.read_prompt(deadline)
+        return screen_text.screen_lines(self.screenshot_path)
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+
+
+def wait_for_screen(qemu, monitor, step, step_timeout, file_deadline):
+    """A `?` step: take screenshots until the regex matches the screen's text."""
+    deadline = min(time.monotonic() + step_timeout, file_deadline)
+    while True:
+        # Keep reading the serial output meanwhile, so QEMU never blocks on it.
+        qemu.read_some(time.monotonic() + SCREEN_POLL_SECONDS)
+        text = "\n".join(monitor.screen_lines(deadline))
+        if step.argument.search(text):
+            return
+        if qemu.at_eof:
+            raise CaseError("QEMU exited before the text appeared on the screen")
+        if time.monotonic() >= deadline:
+            error = timeout_error(step_timeout, file_deadline)
+            shown = "\n".join("    | " + line for line in text.split("\n"))
+            raise CaseError(f"{error}; the screen shows:\n{shown}")
+
+
 def wait_for_regex(qemu, step, step_timeout, file_deadline):
     """A `<` step: wait until the regex matches output after the previous match."""
     pattern = step.argument
@@ -278,9 +362,17 @@ def run_case_file(path, command, args):
     except (CaseError, OSError) as err:
         return False, str(err), None  # None: QEMU never ran, so there's no transcript
 
+    # `?` steps need QEMU's monitor, in a fresh temporary folder per case file.
+    folder = tempfile.TemporaryDirectory(prefix="heniek-screen-")
+    monitor = None
+    if any(step.marker == "?" for step in steps):
+        monitor = Monitor(folder.name)
+        command = command + monitor.qemu_options()
+
     try:
         qemu = Qemu(command)
     except OSError as err:  # e.g. qemu-system-aarch64 isn't installed
+        folder.cleanup()
         return False, f"{path}: could not start QEMU: {err}", None
 
     current = None
@@ -295,12 +387,17 @@ def run_case_file(path, command, args):
                 qemu.send(step.argument)
             elif step.marker == "=":
                 wait_for_exit(qemu, step, args.step_timeout, file_deadline)
+            elif step.marker == "?":
+                wait_for_screen(qemu, monitor, step, args.step_timeout, file_deadline)
         passed, message = True, f"({time.monotonic() - started:.1f} s)"
-    except CaseError as err:
+    except (CaseError, OSError) as err:  # OSError: e.g. the monitor socket wasn't there
         where = f"{path}:{current.line_number}: step {current.number} ({current.describe()})"
         passed, message = False, f"{where}: {err}"
     finally:
+        if monitor is not None:
+            monitor.close()
         qemu.stop()
+        folder.cleanup()
 
     return passed, message, qemu.output
 

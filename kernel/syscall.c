@@ -24,6 +24,7 @@
 #include "cpu/cpu.h"
 #include "cpu/exceptions.h"
 #include "cpu/mmu.h"
+#include "drivers/screen.h"
 #include "drivers/uart.h"
 
 /* Linker-script symbols: their *addresses* are what we want (see linker.ld). */
@@ -48,7 +49,7 @@ static long syscall_write(uint64_t user_buffer, uint64_t length)
         /* Copy first, then use: the kernel works on its own copy. */
         copy_from_user(chunk, user_buffer + done, n);
         for (uint64_t i = 0; i < n; i++) {
-            uart_putc(chunk[i]);
+            console_putc(chunk[i]); /* serial port and screen */
         }
     }
     return (long)length;
@@ -109,6 +110,11 @@ static long syscall_sysinfo(const struct trap_frame *frame, uint64_t user_info)
         .caller_el = frame_exception_level(frame),
         .kernel_el = current_el(),
     };
+    struct screen_size screen = screen_size(); /* all 0 without a screen */
+    info.screen_width = screen.width;
+    info.screen_height = screen.height;
+    info.screen_columns = screen.columns;
+    info.screen_rows = screen.rows;
     return copy_to_user(user_info, &info, sizeof(info));
 }
 

@@ -18,19 +18,20 @@
 
 #include "kernel/kernel.h"
 #include "cpu/cpu.h"
-#include "drivers/uart.h"
+#include "drivers/screen.h"
 #include "lib/printf.h"
 
 static void panic_output_char(char c, void *context)
 {
     (void)context;
-    uart_putc(c);
+    console_putc(c);
 }
 
 __attribute__((noreturn)) void panic(const char *format, ...)
 {
     void *caller = __builtin_return_address(0);
 
+    screen_set_colour(COLOUR_ERROR); /* red on the screen (SCR-11) */
     kprintf("\n*** KERNEL PANIC: ");
     va_list args;
     va_start(args, format);

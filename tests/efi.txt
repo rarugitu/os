@@ -5,9 +5,12 @@
 # (QEMU's serial port, here), copies the kernel and hands over. From then on
 # it's the same Heniek as always, so the shell and the isolation must work.
 
-< ^Heniek EFI loader: starting Heniek on the serial port\.
+< ^Heniek EFI loader: starting Heniek\.
+# no display device in this QEMU: no screen, and the kernel says so (PRD 0009 PAR-5)
+< ^No usable screen \(GOP\): Heniek's console is the serial port only\.
 < ^Kernel copied to 40080000 \(\d+ bytes\)\. Handing over
 < ^Heniek \S+ \(EL1, timer \d+ Hz\)$
+< ^Screen: none \(the firmware has no framebuffer\)\.$
 < ^MMU on: kernel memory is protected from user programs\.$
 < ^> $
 > fault kread

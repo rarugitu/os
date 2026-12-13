@@ -7,16 +7,18 @@
  *
  * The start-up order:
  *   1. start the board's devices (the UART),
- *   2. print a banner,
- *   3. build the page tables and turn on the MMU (cpu/mmu.c), which
+ *   2. read the EFI loader's boot info record, if it left one, and find the
+ *      screen (drivers/screen.c): from here on, output appears on both,
+ *   3. print a banner, and what screen we got,
+ *   4. build the page tables and turn on the MMU (cpu/mmu.c), which
  *      separates kernel memory from user memory,
- *   4. optionally run a crash test (KERNEL_TEST=..., for `make test`),
- *   5. load the shell into user memory and start it at EL0
+ *   5. optionally run a crash test (KERNEL_TEST=..., for `make test`),
+ *   6. load the shell into user memory and start it at EL0
  *      (kernel/user_loader.c). That never returns: from now on the kernel
  *      only runs when the shell makes a system call or breaks a rule.
  *
- * Read next: board/qemu-virt.c (board_init), drivers/uart.c, cpu/mmu.c,
- *            then kernel/user_loader.c.
+ * Read next: board/qemu-virt.c (board_init), drivers/uart.c, drivers/screen.c,
+ *            cpu/mmu.c, then kernel/user_loader.c.
  */
 #include <stdint.h>
 
@@ -25,6 +27,7 @@
 #include "cpu/cpu.h"
 #include "cpu/mmu.h"
 #include "kernel/user.h"
+#include "drivers/screen.h"
 
 /* Facts recorded at boot, used elsewhere (declared in kernel/kernel.h). */
 unsigned int kernel_boot_el;
@@ -74,7 +77,7 @@ static void run_kernel_test(void)
 #endif
 }
 
-void kmain(unsigned int boot_el)
+void kmain(unsigned int boot_el, uint64_t boot_info_address)
 {
     kernel_boot_el = boot_el;
     /* CNTPCT_EL0 is the system counter: it ticks at a fixed rate
@@ -82,15 +85,24 @@ void kmain(unsigned int boot_el)
     kernel_boot_ticks = read_sysreg(cntpct_el0);
 
     board_init();
+    /* Both before the MMU is on: the boot info page won't be mapped then,
+     * and the screen's framebuffer must be known to build the page tables. */
+    boot_info_read(boot_info_address);
+    screen_init();
 
     /* The banner: version, the level we run at, and the timer frequency (BOOT-8). */
+    screen_set_colour(COLOUR_BANNER);
     kprintf("Heniek %s (EL%u, timer %lu Hz)\n", HENIEK_VERSION, current_el(),
             read_sysreg(cntfrq_el0));
+    screen_set_colour(COLOUR_NORMAL);
     if (boot_el != current_el()) {
         kprintf("(started at EL%u, dropped to EL%u)\n", boot_el, current_el());
     }
+    screen_print_status();
 
-    mmu_init();
+    uint64_t framebuffer_base, framebuffer_size;
+    screen_memory(&framebuffer_base, &framebuffer_size);
+    mmu_init(framebuffer_base, framebuffer_size);
     kprintf("MMU on: kernel memory is protected from user programs.\n");
 
     run_kernel_test();

@@ -14,6 +14,7 @@
  *   0x0008_0000  Heniek's kernel image is loaded here by the firmware
  *   0x0020_0000  user memory: the shell runs here (2 MiB)
  *   0xFE00_0000  start of the peripherals (24 MiB, up to 0xFF7F_FFFF)
+ *   0xFE00_B880    the mailbox to the GPU: used to ask for a screen
  *   0xFE10_0000    power management: the watchdog, used to reboot
  *   0xFE20_0000    GPIO: which function each pin has
  *   0xFE20_1000    PL011 UART0: the serial console, on GPIO 14 and 15
@@ -29,6 +30,13 @@
 /* The UART's input clock in Hz. On the Pi it's set by the firmware; our
  * config.txt pins it to 48 MHz (init_uart_clock=48000000, PRD 0004 D2). */
 #define BOARD_UART_CLOCK 48000000UL
+
+/* The mailbox between the ARM cores and the VideoCore GPU (drivers/mailbox.c). */
+#define BOARD_MAILBOX_BASE 0xFE00B880UL
+
+/* The screen (PRD 0009): its framebuffer comes from the GPU, through the
+ * mailbox (drivers/framebuffer.c). */
+#define BOARD_SCREEN_FROM_MAILBOX 1
 
 /* GPIO registers: pin functions and pull-up/down resistors. */
 #define BOARD_GPIO_BASE 0xFE200000UL
