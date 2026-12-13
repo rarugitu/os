@@ -59,7 +59,8 @@ These are deliberately excluded to keep the OS tiny. Each could get its own futu
 - More than one user program at a time: no processes, `fork`/`exec`, or per-process address spaces
 - Preemptive multitasking or a scheduler
 - Virtual memory beyond one static identity map: no demand paging, swapping or `mmap`
-- Interrupt-driven I/O (the UART is polled); GIC support
+- Interrupt-driven I/O (the UART and USB are polled); a GIC beyond what idling and
+  stopping a runaway program need (M7, 0011)
 - Filesystems, block devices, loading programs from disk
 - Networking, USB, graphics/framebuffer, keyboard drivers (input comes over serial)
 - Multi-core (SMP): secondary cores are parked
@@ -93,8 +94,9 @@ These are deliberately excluded to keep the OS tiny. Each could get its own futu
 | **M5: Parallels** | EFI loader, Parallels board layer, one-command runs on a Mac | 0007 | After a one-time VM setup, `make parallels` reaches the prompt in a Parallels Standard VM; CI boots the EFI loader under QEMU + edk2. |
 | **M6: Stick, Screen and USB** | A ready-to-write disk image and a safe writer on macOS; a text console on the Pi's HDMI screen and in the Parallels window; PCIe, xHCI, USB hubs, and a keyboard and mouse on both | 0008, 0009, 0010 | A Pi 4B boots from a USB stick and runs the shell on an HDMI screen with a USB keyboard and mouse, with no serial adapter; a Parallels VM does the same in its window. CI checks the image, reads the screen under QEMU `raspi4b`, and types through `qemu-xhci` under QEMU `virt`. |
 
-Likely next PRDs (not yet written): timer and GIC interrupts (so a looping user
-program can be stopped), a simple page allocator, multiple user programs with
+| **M7: Interrupts** | The CPU sleeps (`wfi`) while Heniek waits for input, woken by the timer through the GIC, so an idle VM doesn't use a whole host core; Ctrl+C stops a looping user program | 0011 | An idle Parallels VM uses a few percent CPU instead of 100%; CI measures QEMU's CPU time at the prompt and tests GICv2 and GICv3. |
+
+Likely next PRDs (not yet written): a simple page allocator, multiple user programs with
 cooperative or preemptive scheduling.
 
 ## Size budgets
@@ -116,6 +118,7 @@ free (0006).
 | M4 | ≤ 24 KiB | ≤ 2,000 |
 | M5 | ≤ 24 KiB, plus ≤ 4 KiB for the EFI loader (0007 D4) | ≤ 2,400 |
 | M6 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader (0008 D6, D8) | ≤ 5,500 |
+| M7 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader | ≤ 6,500 (0011 D6) |
 
 ## Security model
 
@@ -167,3 +170,4 @@ None at the moment.
 - 2026-12-13: M6 also brings the screen and USB input to Parallels; the EFI loader's budget is 6 KiB (0008 D8).
 - 2026-12-13: Decided D1–D4 (the name is Heniek, MIT license, Pi 4B, budget counts the whole image).
 - 2026-12-13: Heniek is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.
+- 2026-12-13: Added M7 "Interrupts" (0011): an idle CPU, and Ctrl+C for runaway programs; its line budget is 6,500 (0011 D6).

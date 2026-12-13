@@ -164,7 +164,8 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0007 — Running under Parallels Desktop](prd/0007-parallels.md) (M5)
 - [0008 — Booting from a USB stick](prd/0008-usb-stick.md) (M6, draft)
 - [0009 — A console on the screen: HDMI on the Pi, the window in Parallels](prd/0009-hdmi-console.md) (M6)
-- [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6, part A: Parallels and QEMU)
+- [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6: QEMU, Parallels and the Pi 4)
+- [0011 — An idle CPU: sleeping between key presses](prd/0011-idle-cpu.md) (M7, accepted)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License
