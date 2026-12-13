@@ -89,6 +89,14 @@ SECTIONS
 
     __user_base = USER_BASE;   /* where the shell runs (see kernel/user_loader.c) */
 
+    /* Safety checks, done by the linker: a wrong USER_BASE for a new board
+     * fails the build instead of silently weakening isolation (cpu/mmu.c
+     * maps the user area as one 2 MiB block, which would otherwise
+     * replace part of the kernel's mappings). */
+    ASSERT(USER_BASE % 0x200000 == 0, "USER_BASE must be 2 MiB aligned")
+    ASSERT(USER_BASE >= (__kernel_start - __kernel_start % 0x200000) + 0x200000,
+           "USER_BASE must be above the kernel's 2 MiB block")
+
     /* Bookkeeping sections the compiler adds that we don't need at run time. */
     /DISCARD/ : {
         *(.comment) *(.note*) *(.eh_frame*)

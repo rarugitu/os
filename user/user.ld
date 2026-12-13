@@ -38,6 +38,10 @@ SECTIONS
         *(.bss .bss.* COMMON)
     }
 
+    /* The program (code, data and .bss) must fit in the lower half of the
+     * 2 MiB block; the upper half is left for its stack. */
+    ASSERT(. <= USER_BASE + 0x100000, "the shell is too big for user memory")
+
     /DISCARD/ : {
         *(.comment) *(.note*) *(.eh_frame*)
     }
