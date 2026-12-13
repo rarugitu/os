@@ -140,7 +140,7 @@ instructions ([`docs/release.md`](docs/release.md)).
 
 ```sh
 # Rust:           https://rustup.rs (rustup then installs the version in rust-toolchain.toml)
-# macOS:          brew install llvm qemu
+# macOS:          brew install llvm qemu, then add $(brew --prefix llvm)/bin to your PATH
 # Debian/Ubuntu:  sudo apt install llvm qemu-system-arm make python3
 
 make run      # build and boot in QEMU (quit with Ctrl-A, then x)

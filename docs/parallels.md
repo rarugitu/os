@@ -7,7 +7,11 @@ hand (about five minutes), and from then on one command builds, boots and connec
 ## What you need
 
 - An Apple Silicon Mac with Parallels Desktop (Standard, Pro or Business).
-- The build tools from the main README: `brew install llvm lld qemu`, plus the `PATH` line.
+- The build tools from the main README: Rust from [rustup.rs](https://rustup.rs) (the first
+  build then downloads the exact version and targets in `rust-toolchain.toml`), and
+  `brew install llvm qemu`. Homebrew keeps its LLVM off the `PATH`, so add
+  `export PATH="$(brew --prefix llvm)/bin:$PATH"` to your shell profile: `make` needs
+  `llvm-objcopy` and `llvm-size` from it.
 
 ## One-time setup
 
