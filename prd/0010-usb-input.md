@@ -1,6 +1,6 @@
 # 0010 — USB keyboard and mouse
 
-- Status: Implemented; the real Pi check (V1-V4) pending
+- Status: Implemented, verified on a Raspberry Pi 4 and in Parallels
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), after 0009 (HDMI console)
 - Last updated: 2026-12-13
@@ -324,8 +324,13 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   and Parallels keep their ports powered whatever we write; the VL805 switched the port
   (and the Pi's hub on it) off. Fixed, and after switching a port on, the driver waits
   100 ms for its device to connect.
-- **Not yet checked on hardware:** the rest of V1–V4 (devices behind the Pi's hub). The
-  board README lists what a good boot prints.
+- **Third run: it works.** A keyboard and a mouse behind the Pi's own hub (`usb: hub with
+  4 ports on port 1`, then `port 1.3` and `port 1.4`), also after `reboot`. That answers
+  V1–V4: the link comes up, the VL805's firmware runs, DMA through the inbound window
+  works, and slow devices behind the high-speed hub work through its TT.
+- **Names (USB-6):** the mouse said `keyboard`: its first interface is a boot keyboard
+  (many mice have one, for extra buttons), and a device was named after its first
+  interface. Now it's named after all of them: `keyboard and mouse`.
 
 ## Alternatives considered
 
@@ -357,15 +362,15 @@ None. Q1–Q3 became D2–D4.
 
 ## Verification tasks
 
-- [ ] V1: The Pi 4B's PCIe bring-up sequence and register offsets (from the BCM2711
+- [x] V1: The Pi 4B's PCIe bring-up sequence and register offsets (from the BCM2711
   documentation and our reading of public sources). That the link comes up with our
   firmware, booted from a USB stick, which is itself behind the VL805.
-- [ ] V2: The inbound window settings, and the highest RAM address the VL805 can reach for
+- [x] V2: The inbound window settings, and the highest RAM address the VL805 can reach for
   DMA. Our pool sits low, but check it.
-- [ ] V3: Whether our Pi 4B revision needs the `0x0003_0058` firmware-load tag (newer
+- [x] V3: Whether our Pi 4B revision needs the `0x0003_0058` firmware-load tag (newer
   boards) or has the VL805 firmware in its own EEPROM (early boards), and that sending it
   anyway is harmless.
-- [ ] V4: The slot-context fields for low/full-speed devices behind the high-speed hub (TT
+- [x] V4: The slot-context fields for low/full-speed devices behind the high-speed hub (TT
   hub slot ID, TT port number, MTT). Test with a real keyboard behind the Pi's built-in hub.
 - [x] V5: QEMU's `qemu-xhci` with `usb-hub`: QEMU's hub is full speed, so it doesn't
   exercise the transaction-translator path. Noted in `tests/README.md`; the Pi tests it
@@ -430,3 +435,6 @@ None. Q1–Q3 became D2–D4.
 - 2026-12-13: The Pi's PCIe bring-up (PCI-2, PCI-3, TST-34) and a fault-catching probe
   for QEMU, which has no PCIe controller. Everything in this PRD is written; the real Pi
   check (V1–V4) is pending.
+- 2026-12-13: Checked on a real Pi 4 (V1–V4): two fixes on the way (31 scratchpad pages,
+  and port power kept on when writing a port's register), and devices with both a
+  keyboard and a pointer interface are named after both.

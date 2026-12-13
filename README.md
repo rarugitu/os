@@ -11,7 +11,7 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 > **Status:** milestones M1–M5 are implemented, and M6 is under way: the USB stick
 > image (PRD 0008) and the screen console (0009: HDMI on the Pi, the window in
 > Parallels) are done, and so is the USB keyboard and mouse (0010) for Parallels and
-> QEMU, hubs included; on the Pi it's written and waits for a check on real hardware. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
+> QEMU, hubs included, and on a real Pi 4. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
 > unprivileged user program that reaches the kernel only through system calls. The same
 > code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
 > Desktop VM (started by UEFI through a small EFI loader), where it has been run on an

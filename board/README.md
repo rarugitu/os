@@ -49,6 +49,7 @@ pcie: VL805 USB controller, firmware ........     (any number but 00000000)
 usb: controller 1106:3483 at 01:00.0, N ports
 usb: hub with 4 ports on port P                   (the Pi's own USB 2 hub)
 usb: keyboard on port P.S                         (behind it, in a USB-A socket)
+usb: keyboard and mouse on port P.T               (a mouse with a keyboard interface too)
 ```
 
 `pcie: no link` or a firmware of `00000000` points at PCIe; a line about the device
