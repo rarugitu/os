@@ -130,6 +130,11 @@ New to the code? Read these files in this order. The guided tour in
 
 ## Building and running
 
+No build tools? Every commit to `main` that passes CI is published under
+[Releases](https://github.com/rarugitu/os/releases): an ISO for Parallels, a USB-stick
+image and SD-card files for the Raspberry Pi 4, and a kernel for QEMU, with short
+instructions ([`docs/release.md`](docs/release.md)).
+
 ```sh
 # macOS:          brew install llvm lld qemu
 # Debian/Ubuntu:  sudo apt install clang lld llvm qemu-system-arm make python3
