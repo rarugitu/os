@@ -5,7 +5,9 @@ appears on your screen. Read it next to the code: every step names the file
 and the function to open. You don't need to know ARM assembly or operating
 systems already; new words are explained when they first appear.
 
-Each milestone adds a chapter.
+Each milestone adds a chapter. Heniek was first written in C; since PRD 0012 it is
+written in Rust, with the same design, so the chapters name the Rust files. (The
+last C version is in git history, if you'd like to compare the two.)
 
 ---
 
@@ -19,47 +21,50 @@ Heniek doesn't start itself. On QEMU, the `-kernel` option reads our
 (`KERNEL_BASE`, passed in by the Makefile). Then QEMU points the CPU at our
 first instruction, `_start`, and lets it run.
 
-At that moment almost nothing is ready: there's no stack for C functions to
+At that moment almost nothing is ready: there's no stack for compiled code to
 use, and global variables contain whatever happened to be in memory.
 
-### 2. The first instructions: [`cpu/boot.S`](../cpu/boot.S)
+### 2. The first instructions: [`cpu/boot.rs`](../cpu/boot.rs)
 
-`_start` is written in assembly because C can't run yet. It does seven small things:
+`_start` is written in assembly because Rust can't run yet (it's assembly inside a Rust
+file, in a `global_asm!` block). It does seven small things:
 
 1. **Park the other cores.** Each core reads its number from `MPIDR_EL1`.
-   Everyone except core 0 goes to sleep in a `wfe` loop. Heniek uses one core.
+   Everyone except core 0 goes to sleep in a `wfi` loop. Heniek uses one core.
 2. **Get to EL1.** ARM CPUs have privilege levels called *Exception Levels*.
    EL1 is where an operating-system kernel belongs. QEMU starts us there,
    but a Raspberry Pi starts us one level higher, at EL2 (the hypervisor
-   level), so `boot.S` configures EL1 and "returns" into it with `eret`. You
+   level), so `boot.rs` configures EL1 and "returns" into it with `eret`. You
    can watch this happen: `make test` boots once with
    `-M virt,virtualization=on`, which starts at EL2, and Heniek prints
    `(started at EL2, dropped to EL1)`.
 3. **Put the CPU into a known state** by writing `SCTLR_EL1`: MMU off, caches off.
-4. **Set up the stack.** C keeps local variables and return addresses on a
+4. **Set up the stack.** Compiled code keeps local variables and return addresses on a
    stack. We point `sp` at the top of a 16 KiB area the linker reserved.
-5. **Zero `.bss`.** C promises that globals without an initial value start
-   at zero. Nobody else will do it, so we do.
+5. **Zero `.bss`.** A `static` whose starting value is all zeros, like
+   `Global::new(0)`, isn't stored in the image: the linker gathers them all in
+   `.bss` and expects that memory to be zeroed. Nobody else will do it, so we do.
 6. **Install the exception vectors** by writing their address to `VBAR_EL1`
    (see step 5 below).
-7. **Call `kmain()`.** From here on, it's C.
+7. **Call `kmain()`.** From here on, it's Rust.
 
-### 3. `kmain()`: [`kernel/main.c`](../kernel/main.c)
+### 3. `kmain()`: [`kernel/main.rs`](../kernel/main.rs)
 
 `kmain()` remembers two facts (the level we booted at, and the timer value
-at boot), then calls `board_init()` in
-[`board/qemu-virt.c`](../board/qemu-virt.c). That starts the serial port.
+at boot), then calls `board::init()` in
+[`board/qemu_virt.rs`](../board/qemu_virt.rs). That starts the serial port.
 
-### 4. Printing: UART → `kprintf()`
+### 4. Printing: UART → `kprint!`
 
-The serial port is a *UART*, driven by [`drivers/uart.c`](../drivers/uart.c).
+The serial port is a *UART*, driven by [`drivers/uart.rs`](../drivers/uart.rs).
 Its registers appear at fixed memory addresses ("memory-mapped I/O"): writing
 a byte to the data register at `0x0900_0000` sends it to your terminal. The
 driver waits until there's room, then writes; that's all.
 
-On top of that, [`kernel/console.c`](../kernel/console.c) provides
-`kprintf()`, which hands each character produced by the small formatter in
-[`lib/printf.c`](../lib/printf.c) to the UART. That's how the banner appears:
+On top of that, [`kernel/console.rs`](../kernel/console.rs) provides
+`kprint!`, which uses Rust's own formatting engine (`core::fmt`, the same one
+behind `println!` in ordinary Rust programs) and hands each character it
+produces to the UART. That's how the banner appears:
 
 ```
 Heniek 1a2b3c4 (EL1, timer 62500000 Hz)
@@ -68,7 +73,7 @@ Heniek 1a2b3c4 (EL1, timer 62500000 Hz)
 The timer frequency comes from the `CNTFRQ_EL0` register: the system counter
 ticks 62.5 million times per second on QEMU.
 
-### 5. When something goes wrong: [`cpu/vectors.S`](../cpu/vectors.S)
+### 5. When something goes wrong: [`cpu/vectors.rs`](../cpu/vectors.rs)
 
 If an instruction fails (it reads an address where nothing exists, or it's
 a breakpoint), the CPU stops and jumps into the *vector table*. That's a
@@ -77,8 +82,8 @@ slots all do the same thing:
 
 1. switch to a separate small *panic stack* (in case the normal stack is
    what's broken),
-2. save all 31 registers into a `struct trap_frame`,
-3. call `exception_panic()` in [`cpu/exceptions.c`](../cpu/exceptions.c),
+2. save all 31 registers into a `TrapFrame`,
+3. call `exception_panic()` in [`cpu/exceptions.rs`](../cpu/exceptions.rs),
    which prints them and halts.
 
 Try it yourself:
@@ -107,8 +112,8 @@ firmware call.
 
 ## Chapter 2 (M2): a shell to talk to
 
-After the banner, `kmain()` no longer powers off. It calls `shell_main()` in
-[`user/shell.c`](../user/shell.c), which never returns:
+After the banner, `kmain()` no longer powers off. It starts the shell's `main()` in
+[`user/shell.rs`](../user/shell.rs), which never returns:
 
 ```
 > help
@@ -133,17 +138,17 @@ receives **every key as a raw byte** and does it all itself, in `read_line()`:
 
 ### 2. From a line to a command
 
-`split_into_words()` cuts the line at spaces *in place*: it writes a `'\0'`
-after each word and remembers where each word starts, giving the familiar
-`argc`/`argv` pair. `find_command()` looks the first word up in the table at
-the bottom of [`user/commands.c`](../user/commands.c), and the shell calls
+`split_into_words()` finds the words *in place*: each word is a slice (`&str`)
+of the line itself, and nothing is copied. That gives a list of words, like C's
+`argc`/`argv`. `find_command()` looks the first word up in the table at
+the bottom of [`user/commands.rs`](../user/commands.rs), and the shell calls
 that command's function.
 
 ### 3. Asking the kernel for help
 
 The shell never touches the UART or reads CPU registers itself. It calls a
-few functions declared in [`user/syscalls.h`](../user/syscalls.h):
-`sys_write`, `sys_read`, `sys_uptime`, `sys_info` and `sys_power`. In M2 they
+few functions in [`user/syscalls.rs`](../user/syscalls.rs):
+`write`, `read`, `uptime`, `info` and `power`. In M2 they
 were ordinary functions in the kernel. That seemed like an unnecessary
 detour, but it was deliberate: in M3 the shell becomes a separate,
 unprivileged program, and only these five calls had to change (chapter 3).
@@ -151,14 +156,14 @@ unprivileged program, and only these five calls had to change (chapter 3).
 ### 4. Some commands worth reading
 
 - **`uptime`** reads the system counter (`CNTPCT_EL0`) and turns ticks into
-  nanoseconds without overflowing 64 bits (see `sys_uptime()`).
+  nanoseconds without overflowing 64 bits (see `uptime()` in `kernel/syscall.rs`).
 - **`info`** decodes `MIDR_EL1`, the register that says which CPU this is.
 - **`peek 0x40200000`** shows the first bytes of the shell itself. The
-  first word is a `bl shell_main` instruction from `user/start.S`. (In M2,
+  first word is the first instruction of `_user_start` in `user/main.rs`. (In M2,
   `peek 0x40080000` showed the kernel's first instruction. Since M3 that's
   forbidden; see chapter 3.)
 
-**Try it:** the top of `user/commands.c` walks you through adding your own
+**Try it:** the top of `user/commands.rs` walks you through adding your own
 command.
 
 **What you've seen in M2:** polled input, echo and line editing, parsing
@@ -189,21 +194,21 @@ the MMU decides which memory is reachable. There are exactly two ways across:
 ```
           EL0: the shell                       EL1: the kernel
   ┌──────────────────────────────┐      ┌──────────────────────────────┐
-  │ sys_write("hi", 2)           │      │                              │
+  │ write(b"hi")                 │      │                              │
   │   mov x8, #1 ; svc #0  ──────┼─────▶│ user_exception_entry         │
   │                              │      │   save registers (trap frame)│
-  │                              │      │   syscall_dispatch()         │
+  │                              │      │   syscall::dispatch()        │
   │   x0 = 2 (the result)  ◀─────┼──────┤   eret                       │
   └──────────────────────────────┘      └──────────────────────────────┘
 ```
 
 `svc` ("supervisor call") goes up, and `eret` ("exception return") comes
-back down. Read [`user/syscalls.S`](../user/syscalls.S) (the user side),
-then [`cpu/usermode.S`](../cpu/usermode.S) (the kernel side).
+back down. Read [`user/syscalls.rs`](../user/syscalls.rs) (the user side),
+then [`cpu/usermode.rs`](../cpu/usermode.rs) (the kernel side).
 
 ### 2. Page tables: who may touch what
 
-[`cpu/mmu.c`](../cpu/mmu.c) builds the page tables and turns on the MMU.
+[`cpu/mmu.rs`](../cpu/mmu.rs) builds the page tables and turns on the MMU.
 Every address still means the same thing (an *identity map*), but each
 piece of memory now has rules attached:
 
@@ -224,19 +229,19 @@ Two details worth noticing:
 ### 3. The shell becomes a separate program
 
 The shell is now linked on its own ([`user/user.ld`](../user/user.ld)) to
-run at the start of the user block. If it tried to call a kernel function,
-the link would fail with "undefined reference". The Makefile turns it into
-raw bytes (`user.bin`), and [`kernel/user_image.S`](../kernel/user_image.S)
-glues those bytes into the kernel with `.incbin`. At boot,
-[`kernel/user_loader.c`](../kernel/user_loader.c) wipes the user block,
+run at the start of the user block. It can't call a kernel function even by
+mistake: it's compiled on its own, and the kernel's code isn't part of it. The
+Makefile turns it into raw bytes (`user.bin`), and
+[`kernel/user_loader.rs`](../kernel/user_loader.rs) glues those bytes into the
+kernel with `include_bytes!`. At boot, the same file wipes the user block,
 copies the shell in, and starts it at EL0 with `enter_user()`.
 
 ### 4. Never trust a pointer from user space
 
-When the shell calls `sys_write(buffer, length)`, `buffer` is just a number
-it chose. The kernel runs at EL1 and *could* read kernel memory through it,
+When the shell calls `write`, the address of its text (in `x0`) is just a
+number it chose. The kernel runs at EL1 and *could* read kernel memory through it,
 so the MMU can't help here. That's why every user pointer goes through
-[`kernel/uaccess.c`](../kernel/uaccess.c) first: `user_range_ok()` checks that
+[`kernel/uaccess.rs`](../kernel/uaccess.rs) first: `user_range_ok()` checks that
 the whole range lies inside the user block, written carefully so that a huge
 `length` can't wrap around past the end of the address space.
 
@@ -280,18 +285,18 @@ Makefile changed.
 | Who loads Heniek | QEMU, from `kernel.elf` | the GPU firmware, from `kernel8.img` on the SD card |
 | Kernel address | `0x4008_0000` | `0x8_0000` |
 | UART | `0x0900_0000`, 24 MHz clock | `0xFE20_1000`, 48 MHz (set in `config.txt`) |
-| Starts at | EL1 (EL2 with `virtualization=on`) | EL2, so `boot.S` drops to EL1 |
+| Starts at | EL1 (EL2 with `virtualization=on`) | EL2, so `boot.rs` drops to EL1 |
 | Power off / reboot | PSCI firmware calls | the watchdog timer |
 
 ### 1. Pins have jobs
 
 On the Pi, the UART isn't connected to anything until we say so. Each GPIO
-pin can do one of several jobs, and [`board/rpi4.c`](../board/rpi4.c) gives
+pin can do one of several jobs, and [`board/rpi4.rs`](../board/rpi4.rs) gives
 GPIO 14 and 15 their "alternate function 0": UART transmit and receive.
 
 ### 2. Rebooting with a watchdog
 
-[`drivers/watchdog.c`](../drivers/watchdog.c) starts a countdown of a few
+[`drivers/watchdog.rs`](../drivers/watchdog.rs) starts a countdown of a few
 microseconds and lets it run out. Every write carries a password (`0x5A` in
 the top byte), so a stray write can't reboot the board by accident.
 
@@ -299,7 +304,7 @@ the top byte), so a stray write can't reboot the board by accident.
 
 QEMU doesn't model CPU caches, so code that forgets cache maintenance works
 in QEMU and then fails on a real board. `sync_instruction_cache()` in
-[`cpu/mmu.c`](../cpu/mmu.c), called after copying the shell into memory, is
+[`cpu/mmu.rs`](../cpu/mmu.rs), called after copying the shell into memory, is
 exactly the kind of code that only real hardware tests.
 
 **Try it:** `make run BOARD=rpi4` boots the Pi image in QEMU's emulated Pi
@@ -327,7 +332,7 @@ UEFI firmware
        4. copies the kernel there (it's carried inside the loader)
        5. ExitBootServices: the firmware steps aside
        6. caches and MMU off (efi/handoff.S), jump
-  └─ cpu/boot.S                            exactly as on every other board
+  └─ cpu/boot.rs                           exactly as on every other board
 ```
 
 ### 1. An EFI application is just a file with a header
@@ -357,7 +362,7 @@ them off, then throws away anything the CPU fetched in between.
 
 Parallels doesn't document its virtual hardware, and it has changed between
 releases. So before handing over, the loader compares the UART address in the
-firmware's ACPI **DBG2** table with `board/parallels.h`. If they differ, it says so
+firmware's ACPI **DBG2** table with `board/parallels.rs`. If they differ, it says so
 on the VM's screen instead of booting a kernel that would print nothing.
 
 **Try it:** `make test` boots the loader under QEMU with open-source UEFI firmware
@@ -408,7 +413,7 @@ added long names without breaking older systems.
 boot ROM (in the chip)       → reads the bootloader from the EEPROM on the board
 EEPROM bootloader            → reads the MBR, finds the FAT partition, loads start4.elf
 GPU firmware (start4.elf)    → reads config.txt, loads kernel8.img to 0x80000
-cpu/boot.S                   → Heniek, as in chapter 4
+cpu/boot.rs                  → Heniek, as in chapter 4
 ```
 
 Each stage knows only how to find the next one. That chain is what "booting" means on
@@ -422,7 +427,7 @@ To write a stick, see [`docs/usb.md`](usb.md).
 
 Until now every character went to the serial port. From M6 on, the same characters
 also appear on a screen: the Pi's HDMI monitor, or the Parallels window. Open
-[`drivers/screen.c`](../drivers/screen.c) alongside.
+[`drivers/screen.rs`](../drivers/screen.rs) alongside.
 
 ### 1. A framebuffer is just memory
 
@@ -440,10 +445,10 @@ pixel (x, y) is the word at   pixels + y * pixels_per_line + x
 ### 2. Where the framebuffer comes from
 
 There's no standard place: each machine has its own way, and
-[`drivers/framebuffer.c`](../drivers/framebuffer.c) has both of ours.
+[`drivers/framebuffer.rs`](../drivers/framebuffer.rs) has both of ours.
 
 - **On the Pi**, the GPU owns the display, so we *ask* it, through the **mailbox**
-  ([`drivers/mailbox.c`](../drivers/mailbox.c)): we write a message in RAM ("1920×1080,
+  ([`drivers/mailbox.rs`](../drivers/mailbox.rs)): we write a message in RAM ("1920×1080,
   32 bits per pixel, please allocate a buffer, and how long is a line?"), post its
   address, and wait for the GPU to write its answers into the same message. Because the
   GPU reads RAM directly while our CPU works through its caches, the message's cache lines
@@ -451,13 +456,13 @@ There's no standard place: each machine has its own way, and
 - **Under UEFI** (Parallels, or QEMU with edk2), the firmware already set up a screen,
   and its **Graphics Output Protocol** (GOP) says where it is. But the firmware is gone
   once the kernel runs, so the EFI loader asks, and writes the answer into a small
-  **boot info** record just below the kernel ([`efi/boot_info.h`](../efi/boot_info.h)).
-  It passes the record's address in `x0`; `cpu/boot.S` keeps it, and
-  [`kernel/boot_info.c`](../kernel/boot_info.c) checks it before believing it.
+  **boot info** record just below the kernel ([`efi/boot_info.rs`](../efi/boot_info.rs)).
+  It passes the record's address in `x0`; `cpu/boot.rs` keeps it, and
+  [`kernel/boot_info.rs`](../kernel/boot_info.rs) checks it before believing it.
 
 ### 3. Drawing text
 
-A **font** is a picture per character. Ours ([`lib/font.c`](../lib/font.c), Spleen) is
+A **font** is a picture per character. Ours ([`lib/font.rs`](../lib/font.rs), Spleen) is
 8×16 pixels, one byte per row:
 
 ```
@@ -469,7 +474,7 @@ A **font** is a picture per character. Ours ([`lib/font.c`](../lib/font.c), Sple
 
 The screen keeps a **grid** of the characters it shows. To scroll, it moves the grid up
 one row and redraws everything from it. It never reads the framebuffer, which is mapped
-**uncached** ([`cpu/mmu.c`](../cpu/mmu.c), a third memory type in MAIR): every write goes
+**uncached** ([`cpu/mmu.rs`](../cpu/mmu.rs), a third memory type in MAIR): every write goes
 straight to memory, where the GPU can see it.
 
 ### 4. Testing what you can't see
@@ -555,12 +560,12 @@ characters. A key was *just pressed* if it's in this report but wasn't in the la
 
 Mice report how far they moved; tablets (Parallels' and QEMU's pointer) report where the
 pointer *is*, as numbers from 0 to a maximum that their **report descriptor** tells us.
-[`drivers/screen.c`](../drivers/screen.c) draws a pointing hand there.
+[`drivers/screen.rs`](../drivers/screen.rs) draws a pointing hand there.
 
 ### 5. Polling
 
 Heniek's drivers don't use interrupts. While the shell waits for a key,
-[`kernel/console.c`](../kernel/console.c) asks the serial port, then the USB controller.
+[`kernel/console.rs`](../kernel/console.rs) asks the serial port, then the USB controller.
 Nothing gets lost in between: the controller queues its events in memory until we look.
 Until M7 it asked over and over, millions of times a second; chapter 9 makes it sleep in
 between.
@@ -580,8 +585,8 @@ warm. [PRD 0011](../prd/0011-idle-cpu.md) has the whole story; here's the shape 
 `wfi` ("wait for interrupt") stops the core until an interrupt arrives: in a VM the host
 gets its CPU back; on a Pi the core uses less power. Something must wake it, and a person
 can't type faster than once a millisecond, so we use an alarm clock: the CPU's own
-**generic timer** ([`drivers/timer.h`](../drivers/timer.h)). "Raise your interrupt in
-1 ms", `wfi`, look for keys, repeat ([`kernel/idle.c`](../kernel/idle.c)).
+**generic timer** ([`drivers/timer.rs`](../drivers/timer.rs)). "Raise your interrupt in
+1 ms", `wfi`, look for keys, repeat ([`kernel/idle.rs`](../kernel/idle.rs)).
 
 Neat detail: the kernel keeps interrupts **masked**. A masked interrupt still wakes
 `wfi`; it just doesn't jump to a handler. So no handler is needed for this part.
@@ -589,7 +594,7 @@ Neat detail: the kernel keeps interrupts **masked**. A masked interrupt still wa
 ### 2. The interrupt controller
 
 The timer's signal doesn't go straight to the core: it goes through the **GIC**, which
-decides what reaches which core ([`drivers/gic.c`](../drivers/gic.c)). We switch on
+decides what reaches which core ([`drivers/gic.rs`](../drivers/gic.rs)). We switch on
 exactly one interrupt, number 27, the timer's. There are two generations to handle:
 
 - **GICv2** (QEMU `virt`, the Pi's GIC-400): two blocks of registers in memory, the
@@ -601,11 +606,11 @@ exactly one interrupt, number 27, the timer's. There are two generations to hand
 Where is it? On QEMU and the Pi, the board header knows. Parallels publishes only ACPI
 tables, so the EFI loader reads the **MADT** ([`efi/loader.c`](../efi/loader.c),
 `find_gic()`) and passes the addresses on in the boot info record. Before trusting any
-of it, `gic_init()` sets the timer to "now" and checks the interrupt really shows up
+of it, `gic::init()` sets the timer to "now" and checks the interrupt really shows up
 (`ISR_EL1`); otherwise `wfi` could sleep forever, so Heniek keeps polling instead.
 
 One surprise: on QEMU's Pi, the three *other* cores still burned 300%. They wait in the
-firmware's loop on `wfe`, which QEMU emulates as "keep going". [`board/rpi4.c`](../board/rpi4.c)
+firmware's loop on `wfe`, which QEMU emulates as "keep going". [`board/rpi4.rs`](../board/rpi4.rs)
 now sends them to `park_core`, where they sleep with `wfi` for good.
 
 ### 3. Ctrl+C: the first real interrupt handler
@@ -613,7 +618,7 @@ now sends them to `park_core`, where they sleep with `wfi` for good.
 What if a program loops forever? Try `spin`. While a user program runs, its saved state
 (`SPSR`) leaves interrupts **unmasked**, and the timer ticks every 1 ms. Each tick jumps
 through the vector table's "lower EL, IRQ" slot to `user_interrupt_entry`
-([`cpu/usermode.S`](../cpu/usermode.S)): save every register, ask the GIC "which
+([`cpu/usermode.rs`](../cpu/usermode.rs)): save every register, ask the GIC "which
 interrupt?" (`IAR`), tell it "done" (`EOIR`), look for Ctrl+C, set the next tick, and put
 every register back as it was. The program never notices, unless you pressed Ctrl+C:
 then it ends with `[stopped by Ctrl+C]` and the shell starts again. Other keys typed
