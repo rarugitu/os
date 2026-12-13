@@ -2,7 +2,7 @@
 
 - Status: Draft
 - Owner: @rarugitu
-- Milestone: M6 (name to be decided, Q5)
+- Milestone: M6 (Stick, Screen and USB), together with 0009 (HDMI console) and 0010 (USB keyboard and mouse)
 - Last updated: 2026-12-13
 
 ## Summary
@@ -22,7 +22,7 @@ simpler to use:
 - **No formatting, no copying, no forgotten `config.txt`.** The image is already the
   finished disk.
 
-The kernel doesn't change. M6 is about the boot medium and the host tooling: a disk image
+This PRD doesn't change the kernel. It is the boot-medium part of M6, about the image and the host tooling: a disk image
 writer in `tools/`, a safe "write it to that stick" command, and docs. The teaching chapter
 covers what's on a boot disk: a partition table, a FAT file system, and how firmware finds
 the files to start.
@@ -39,7 +39,8 @@ the files to start.
 - The image is built **with the Python standard library only**, like the M5 boot ISO, so
   nothing extra needs installing on a Mac.
 - CI builds the image, checks its structure, and boots the kernel taken back out of it.
-- The kernel and its budgets don't change.
+- No kernel changes in this PRD. The screen and the keyboard are 0009 and 0010, and
+  M6's budgets (D6) cover all three.
 
 ## Non-goals
 
@@ -47,10 +48,10 @@ the files to start.
   operating systems signed by Apple, or ones installed through Apple's boot policy tools
   (as Asahi Linux does, with its own m1n1 loader). A USB stick can't do that. Grazie on a
   Mac stays in Parallels (M5) or QEMU.
-- **A screen and keyboard console** (HDMI text plus a USB keyboard). The Pi's USB ports sit
-  behind a PCIe USB 3 controller (VL805). Even a minimal keyboard driver would need PCIe,
-  xHCI and USB HID, and that is bigger than the whole kernel. The console stays on the
-  serial pins, as in M4, so a USB-serial adapter is still needed (Q4).
+- **The screen and keyboard console.** These are in the same milestone but get their own
+  PRDs: [0009](0009-hdmi-console.md) (HDMI) and [0010](0010-usb-input.md) (USB keyboard and
+  mouse).
+- **Machines other than the Pi 4** (D2), such as ARM64 PCs with UEFI.
 - **Grazie reading the stick.** The stick only carries the boot files. Grazie still has no
   disk driver.
 - **x86 PCs and Intel Macs.** Grazie is AArch64 only.
@@ -101,8 +102,8 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
   small image: 64 MiB, mostly empty, compressible to under 3 MiB (T2).
 - **Why MBR, not GPT:** the Pi bootloader has read MBR since the first USB-boot release.
   GPT support came later. MBR also takes less code to write.
-- **One image for USB and SD:** nothing in it depends on the medium, so `make sdcard`'s
-  folder of files stays only as a fallback (Q2).
+- **One image for USB and SD:** nothing in it depends on the medium. `make sdcard`'s
+  folder of files stays as a fallback (D3).
 
 ## Requirements
 
@@ -115,7 +116,6 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 | IMG-3 | P0 | The same image boots a Pi 4B from a USB stick (USB 2 or USB 3 port) and from an SD card. |
 | IMG-4 | P1 | `make image` also writes `grazie.img.zip` (Python's `zipfile`): a small download for CI artifacts. Etcher and Raspberry Pi Imager read the `.zip` directly. |
 | IMG-5 | P1 | Building twice gives a byte-identical image: fixed timestamps, volume ID and ordering. Then CI artifacts and checksums are reproducible. |
-| IMG-6 | P2 | If Q1 adds UEFI machines: the same FAT partition also carries `\EFI\BOOT\BOOTAA64.EFI`. |
 
 ### Writing it to a stick
 
@@ -141,7 +141,6 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 |----|----------|-------------|
 | TST-11 | P0 | CI builds `grazie.img` for both toolchains and checks it with independent tools, not with our own code. `sfdisk --dump` (or Python reading the MBR) checks the partition table, `fsck.vfat -n` checks the file system, and `mtools` lists the files. |
 | TST-12 | P0 | CI copies `kernel8.img` back out of the image (`mcopy`), checks it's byte-identical to the build, and boots it in QEMU `raspi4b` with the existing Pi test cases. |
-| TST-13 | P1 | If Q1 adds UEFI machines: QEMU `virt` + edk2 boots the image as a **USB stick** (`-device qemu-xhci -device usb-storage`) and passes `tests/efi.txt`. |
 | TST-14 | P1 | `write_image.py`'s safety checks have tests that feed it recorded `diskutil info -plist` outputs (internal disk, a 1 TB external disk, a USB stick) and check that it refuses or accepts correctly. Nothing is written during these tests. |
 
 ## Acceptance criteria
@@ -154,7 +153,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
   writes and ejects it after you confirm.
 - CI is green: the image's structure and file system pass the checks, and the kernel taken
   out of the image passes the QEMU `raspi4b` tests on both toolchains.
-- `make size`, `make loc` and `make lint` pass. The kernel budgets are unchanged.
+- `make size`, `make loc` and `make lint` pass (M6 budgets, D6).
 
 ## Technical notes
 
@@ -193,30 +192,16 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | What should M6 add? | **Booting from a USB stick.** Writing the stick uses existing tools (balenaEtcher) or a one-liner on macOS, at the owner's request. | 2026-12-13 |
+| D2 | Which machines boot the stick? | **The Raspberry Pi 4B only**, with its own firmware. ARM64 UEFI PCs would need a "generic UEFI" board and kernel changes. An Apple Silicon Mac can't boot it at all. | 2026-12-13 |
+| D3 | What happens to `make sdcard`? | **It stays as a fallback.** The image is the recommended way, for USB and SD alike. | 2026-12-13 |
+| D4 | How much tooling for writing the stick? | **`make usb DISK=...` with safety checks (WR-2, WR-3), plus docs** for balenaEtcher, Raspberry Pi Imager and the plain `diskutil` + `dd` one-liner. | 2026-12-13 |
+| D5 | Console on the Pi | **An HDMI screen is required, and serial stays too.** Input comes from a **USB keyboard**, and a **USB mouse** moves a pointer. Both are in this milestone, split into PRDs 0009 (HDMI console) and 0010 (USB keyboard and mouse). | 2026-12-13 |
+| D6 | M6 budgets | **Kernel image ≤ 64 KiB, EFI loader ≤ 4 KiB, ≤ 5,500 code lines**, for all of M6 (0008–0010). The first answer was 32 KiB / 3,000 lines, given for HDMI only; it was raised once USB input joined the scope. | 2026-12-13 |
+| D7 | Milestone name and PRD split | **"M6: Stick, Screen and USB"**: one milestone, three PRDs (0008 stick image, 0009 HDMI console, 0010 USB keyboard and mouse), implemented and merged in that order. | 2026-12-13 |
 
 ## Open questions
 
-- **Q1: Which machines should the stick boot?**
-  - (a) **Raspberry Pi 4 only** (recommended): the board we already support, booting
-    with its own firmware.
-  - (b) Also **ARM64 PCs with UEFI** (Windows-on-ARM laptops, Ampere workstations), by
-    putting the M5 loader on the same FAT partition (IMG-6, TST-13). The catch: Grazie's
-    UART address is a compile-time constant, and those machines differ (and many laptops
-    have no serial port at all). So this would need a "generic UEFI" board that takes the
-    UART address from the loader. That is a kernel change and a new budget.
-- **Q2: What happens to `make sdcard`?**
-  - (a) **Keep it as a fallback, and make the image the recommended way** (recommended).
-  - (b) Remove it: the image covers both.
-- **Q3: How much tooling for writing the stick?**
-  - (a) **`make usb DISK=...` with safety checks, plus the docs for Etcher, Imager and the
-    plain one-liner** (recommended).
-  - (b) Docs only, with no helper: less code, but every learner types `dd` by hand.
-- **Q4: Console:** keep the **serial console only** (recommended; a USB-serial adapter
-  stays required), or plan an HDMI **output-only** console as a separate later PRD?
-  A keyboard is out of scope either way (see Non-goals).
-- **Q5: Milestone name:** "M6: Stick", "M6: USB", or something else?
-- **Q6: Budgets:** the kernel doesn't change, so keep M5's (24 KiB, plus 4 KiB for the
-  loader, 2,400 lines)? The new Python tools aren't counted, as for M4 and M5.
+None. The draft's Q1–Q6 became D2–D7.
 
 ## Verification tasks
 
@@ -249,3 +234,4 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 ## Changelog
 
 - 2026-12-13: Initial draft.
+- 2026-12-13: Q&A: decided D2–D7. Screen and USB input moved to 0009 and 0010.

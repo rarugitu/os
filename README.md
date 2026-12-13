@@ -67,7 +67,7 @@ and compare it with the next.
 | **M3: Isolation** | The MMU is on, and the shell runs as an unprivileged user program that talks to the kernel through system calls | Page tables, memory protection, EL0 vs EL1, `svc`/`eret`, checking user pointers |
 | **M4: Metal** | The same OS boots on a real Raspberry Pi 4B | Board abstraction, real hardware clocks and caches, SD-card boot |
 | **M5: Parallels** | After a one-time setup, one command boots Grazie in a Parallels Desktop VM on a Mac | UEFI firmware, EFI applications (PE/COFF), boot services, ACPI tables |
-| **M6** *(planned)* | Write one image to a USB stick (Etcher, Raspberry Pi Imager, or one command on a Mac) and boot a Pi 4 from it | Partition tables, FAT file systems, how each boot stage finds the next |
+| **M6: Stick, Screen and USB** *(planned)* | Boot a Pi 4 from a USB stick (written with Etcher, Raspberry Pi Imager, or one command on a Mac) and use it with an HDMI screen, a USB keyboard and a mouse | Partition tables and FAT; mailboxes and framebuffers; PCIe, xHCI rings, USB descriptors and hubs, HID reports |
 
 ## Design at a glance
 
@@ -157,6 +157,8 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0005 — Kernel/user isolation](prd/0005-user-mode-isolation.md) (M3)
 - [0007 — Running under Parallels Desktop](prd/0007-parallels.md) (M5)
 - [0008 — Booting from a USB stick](prd/0008-usb-stick.md) (M6, draft)
+- [0009 — A console on the HDMI screen](prd/0009-hdmi-console.md) (M6, draft)
+- [0010 — USB keyboard and mouse](prd/0010-usb-input.md) (M6, draft)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License
