@@ -10,6 +10,10 @@
 # binutils), so the code keeps building with both (CI-2). A final job named
 # "ci" sums them up into the single check that `main` requires.
 #
+# On `main` only, a last job ("release") publishes what was just built and
+# tested as a GitHub release: ready-to-use files for Parallels, the Pi 4 (USB
+# stick or SD card) and QEMU, with docs/release.md as the instructions.
+#
 # GitHub only looks for workflows in .github/workflows/, which is why this
 # file is allowed to be nested deeper than the usual one-level rule (LAY-1).
 
@@ -137,6 +141,7 @@ jobs:
             build/qemu-virt/kernel.bin
             build/rpi4/kernel8.img
             build/rpi4/heniek.img.zip
+            build/rpi4/boot/
             build/parallels/heniek.iso
           if-no-files-found: error
 
@@ -157,3 +162,64 @@ jobs:
         run: |
           echo "build-test result: ${{ needs.build-test.result }}"
           test "${{ needs.build-test.result }}" = success
+
+  # Publish a GitHub release for every push to `main` that passed CI: the
+  # Parallels ISO, the Pi's USB-stick image and SD-card files, and the QEMU
+  # kernel, all from the artifact build-test uploaded above, with the short
+  # instructions in docs/release.md as the release notes. Pull requests and
+  # other branches never publish anything.
+  release:
+    name: release
+    needs: build-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that may write to the repository: creating a release
+    # creates a git tag.
+    permissions:
+      contents: write
+    steps:
+      # For docs/release.md only; the binaries come from the artifact.
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      # The files build-test built and tested. The artifact keeps the paths
+      # below build/: qemu-virt/kernel.elf, rpi4/heniek.img.zip, ...
+      - name: Download the tested build
+        uses: actions/download-artifact@v6
+        with:
+          name: heniek-kernel
+          path: artifact
+
+      # Give the files names that say what they're for, and a checksum list.
+      - name: Package the release files
+        run: |
+          mkdir dist
+          cp artifact/parallels/heniek.iso   dist/heniek-parallels.iso
+          cp artifact/rpi4/heniek.img.zip    dist/heniek-rpi4-usb.img.zip
+          cp artifact/qemu-virt/kernel.elf   dist/heniek-qemu-virt.elf
+          # -X: no file owners or extra timestamps, just the files.
+          (cd artifact/rpi4/boot && zip -X -r ../../../dist/heniek-rpi4-sdcard.zip .)
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+
+      # One release per commit, tagged with the date and the commit, e.g.
+      # heniek-2026-12-13-076c82a. Re-running the job for the same commit
+      # finds the release already there and leaves it alone.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          tag="heniek-$(date -u +%Y-%m-%d)-$short"
+          if gh release list --limit 100 | grep -q -- "-$short"; then
+            echo "A release for $short already exists; nothing to do."
+            exit 0
+          fi
+          {
+            echo "Built from commit ${GITHUB_SHA} on \`main\`."
+            echo
+            cat docs/release.md
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" \
+            --title "Heniek $(date -u +%Y-%m-%d) ($short)" --notes-file "$RUNNER_TEMP/notes.md" --latest
