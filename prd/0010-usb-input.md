@@ -1,6 +1,6 @@
 # 0010 — USB keyboard and mouse
 
-- Status: Implemented for Parallels and QEMU, hubs included; the Pi's PCIe bring-up (PCI-2, PCI-3) to do
+- Status: Implemented; the real Pi check (V1-V4) pending
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), after 0009 (HDMI console)
 - Last updated: 2026-12-13
@@ -119,7 +119,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | ID | Priority | Requirement |
 |----|----------|-------------|
 | PCI-1 | P0 | `drivers/pci.c` finds the xHCI controller (class `0x0C0330`) on bus 0/1. It assigns BAR0 an address in the board's memory window, and enables memory access and bus mastering. |
-| PCI-2 | P0 | `board/rpi4-pcie.c` brings up the Pi 4's PCIe host: resets, waits for the link (with a timeout), and sets the outbound and inbound windows. It reaches config space through the index/data registers. A failed link prints `pcie: no link` and skips USB. |
+| PCI-2 | P0 | `board/rpi4-pcie.c` brings up the Pi 4's PCIe host: resets, waits for the link (with a timeout), and sets the outbound and inbound windows. It reaches config space through the index/data registers. A failed link prints `pcie: no link` and skips USB. Where no controller answers at all (QEMU's `raspi4b`), a probe notices it first: `usb: no USB controller (no PCIe controller answered)`. |
 | PCI-3 | P0 | After the link is up, the Pi tells the GPU firmware to load the VL805's firmware (mailbox tag `0x0003_0058`, with the device's bus/device/function), and waits for it. |
 | PCI-4 | P0 | QEMU `virt` uses ECAM at its fixed address, so the same `pci.c` and `xhci.c` run in CI. |
 | PCI-5 | P0 | Boards started through UEFI (`parallels`, and `qemu-virt` under edk2) take the ECAM address and bus range from the boot info record. A BAR the firmware already assigned is kept as it is; only an unassigned (zero) BAR gets an address from the board's window. The kernel maps the BAR's 2 MiB block as device memory, wherever it is. |
@@ -165,6 +165,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-26 | P0 | A `KERNEL_TEST=lostreport` build pretends the third report failed: `tests/usb_lostreport.txt` checks the message and that the mouse keeps moving (USB-9). |
 | TST-27 | P0 | `tests/efi_usb_reboot.txt`: the UEFI path again, with `reboot` restarting the machine: the tablet and keyboard work before and after, after the firmware has taken the controller back from Heniek. |
 | TST-28 | P0 | A `KERNEL_TEST=hidparse` build runs the report descriptor parser on Parallels' recorded descriptors and feeds it absolute and relative reports (`tests/hidparse.c`, `tests/hidparse.txt`): QEMU has no device with both kinds (HID-8). |
+| TST-34 | P0 | `tests/rpi4_nopcie.txt`: the Pi kernel under QEMU `raspi4b`, which has no PCIe controller, reports that and runs the shell (PCI-2). The bring-up itself needs a real Pi (V1–V4). |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
 ## Acceptance criteria
@@ -289,6 +290,32 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   on the same socket, is used instead, which is enough for keyboards and mice.
 - **Tests:** `tests/usb_hub.txt` (TST-20, and the hub part of TST-23).
 
+## Implementation notes (M6, part 3c: the Pi's PCIe)
+
+- **Files:** `board/rpi4-pcie.c` (PCI-2, PCI-3), with `board_pcie_start()` and
+  `board_pcie_config()` declared in `board/board.h` for boards that define
+  `BOARD_PCIE_CONTROLLER`. `drivers/pci.c` calls them instead of using ECAM, and adds
+  `BOARD_PCIE_CPU_OFFSET` to the BAR it assigns, since the CPU sees PCIe address
+  `0xC000_0000` at `0x6_0000_0000`.
+- **The sequence** (from reading Linux's `pcie-brcmstb.c` and the Pi's device tree: T2):
+  1. Reset the controller and PERST#, then let the controller go and power the SerDes.
+  2. Set the inbound window to PCIe 0–4 GiB = RAM 0–4 GiB (128-byte bursts, as Linux does
+     with the Pi's device tree), with the other two inbound windows off. Set the outbound
+     window to CPU `0x6_0000_0000` = PCIe `0xC000_0000`, 1 GiB.
+  3. Release PERST#, wait 100 ms, then up to 100 ms more for "PHY up" and "data link up".
+  4. Program the root port as a bridge: buses 0/1/1, memory window `0xC000_0000`–`0xFFFF_FFFF`,
+     no I/O or prefetchable window, memory and bus master on.
+  5. If the VL805's firmware version (its config space, offset `0x50`) is 0, send mailbox
+     tag `0x0003_0058` with `1 << 20` (bus 1, device 0), and wait up to 100 ms for a version.
+- **Messages:** `pcie: link up, gen 2 x1`, `pcie: VL805 USB controller, firmware ...`, or
+  `pcie: no link (state ...)` followed by `usb: no USB controller (the PCIe link didn't come
+  up)`.
+- **QEMU:** `raspi4b` has nothing at `0xFD50_0000`, and reading it is a synchronous
+  external abort. `probe_read32()` (`cpu/vectors.S`) is a read whose fault is caught: the
+  exception path recognises the probe's instruction and resumes at its "nothing there" exit.
+  Used once, at boot, before any user program (it borrows `SP_EL0`).
+- **Not yet checked on hardware:** V1–V4. The board README lists what a good boot prints.
+
 ## Alternatives considered
 
 - **The USB-C port (DWC2 controller) instead of the VL805.** That needs no PCIe, but it's
@@ -388,3 +415,7 @@ None. Q1–Q3 became D2–D4.
   (HID-8, TST-28).
 - 2026-12-13: Hubs (USB-4, TST-20): devices behind up to three hubs, hot-plug behind a hub,
   names like `port 5.1.3` (USB-6). Only the Pi's PCIe bring-up (PCI-2, PCI-3) is left.
+
+- 2026-12-13: The Pi's PCIe bring-up (PCI-2, PCI-3, TST-34) and a fault-catching probe
+  for QEMU, which has no PCIe controller. Everything in this PRD is written; the real Pi
+  check (V1–V4) is pending.

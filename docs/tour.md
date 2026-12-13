@@ -506,6 +506,13 @@ memory, one 4 KiB page per device, so [`drivers/pci.c`](../drivers/pci.c) just r
 pages until it finds the right class. UEFI firmware has already given the BAR an address;
 without firmware, we pick one ourselves.
 
+On the Pi 4 nobody has even switched PCIe on. [`board/rpi4-pcie.c`](../board/rpi4-pcie.c)
+does it: reset the link, tell the controller how addresses translate in both directions
+(the CPU's `0x6_0000_0000` is PCIe's `0xC000_0000`, and PCIe's view of RAM is RAM's own),
+wait for the link to come up, and ask the GPU firmware to load the USB chip's own firmware.
+There's no ECAM there either: one 4 KiB window shows whichever device an index register
+picks.
+
 ### 2. xHCI: talking through rings
 
 The controller does USB's hard, fast work on its own. We talk to it mostly through

@@ -110,7 +110,7 @@ else ifeq ($(BOARD),rpi4)
   # The Pi's firmware loads "kernel8.img" (a flat binary) at 0x80000 (RPI-1).
   KERNEL_BASE  := 0x80000
   USER_BASE    := 0x200000
-  BOARD_SRCS   := drivers/watchdog.c drivers/mailbox.c
+  BOARD_SRCS   := drivers/watchdog.c drivers/mailbox.c board/rpi4-pcie.c
   BIN_NAME     := kernel8.img
   IMAGE_NAME   := kernel8.img
   QEMU_MACHINE := -M raspi4b
@@ -476,9 +476,9 @@ test: all
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/$(IMAGE_NAME)" tests/syscalls.txt
 ifeq ($(BOARD),rpi4)
 	@# The HDMI screen, read back with screenshots (PRD 0009 TST-15, TST-16),
-	@# and a GPU that refuses to give us one (TST-17).
+	@# a GPU that refuses to give us one (TST-17), and no PCIe (0010 TST-34).
 	$(MAKE) --no-print-directory KERNEL_TEST=noscreen all
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" tests/screen.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" tests/screen.txt tests/rpi4_nopcie.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-noscreen/$(IMAGE_NAME)" tests/noscreen.txt
 endif
 ifeq ($(BOARD),qemu-virt)

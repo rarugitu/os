@@ -102,4 +102,10 @@ static inline unsigned int esr_exception_class(uint64_t esr)
     return (unsigned int)((esr >> ESR_EC_SHIFT) & ESR_EC_MASK);
 }
 
+/* Read 32 bits where a device may or may not be (cpu/vectors.S): if nothing
+ * answers, the fault is caught and PROBE_NOTHING returned instead of a panic.
+ * Only at boot, before any user program runs. */
+#define PROBE_NOTHING (~0UL)
+uint64_t probe_read32(uint64_t address);
+
 #endif /* CPU_CPU_H */

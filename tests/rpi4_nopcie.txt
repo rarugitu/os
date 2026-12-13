@@ -1,0 +1,10 @@
+# rpi4_nopcie.txt — a Pi kernel where no PCIe controller answers (PRD 0010 PCI-2, TST-34)
+# QEMU's raspi4b has no PCIe controller: reading its registers faults. The
+# kernel probes for it first (probe_read32, cpu/vectors.S), says so, and
+# carries on without USB. On a real Pi the same kernel brings the link up.
+< ^usb: no USB controller \(no PCIe controller answered\)$
+< ^> $
+> echo still here
+< ^still here$
+> poweroff
+= 0
