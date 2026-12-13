@@ -70,20 +70,27 @@
 #define ENDPOINT_TYPE_MASK 3
 #define PACKET_SIZE_MASK   0x7ff
 
-/* What we learned from a configuration descriptor: the first HID interface
- * with an interrupt-IN endpoint, or else the first interface's class. */
+/* What we learned from a configuration descriptor: its HID interfaces with
+ * an interrupt-IN endpoint (up to XHCI_CHANNELS), and the first one's class. */
 struct interface {
     int number, class, subclass, protocol;
     int endpoint, max_packet, interval, burst; /* endpoint 0: none found */
     int report_length;                         /* HID: its report descriptor's size */
 };
 
+/* A device in use. Each HID interface we use is one "channel": Parallels'
+ * pointer, for example, has an absolute one and a relative one. */
 static struct {
-    int kind; /* HID_KEYBOARD, ... ; 0: slot not in use */
-    int port, report_size;
+    const char *name; /* "keyboard", "mouse", "tablet"; 0: slot not in use */
+    int port;
     int failures; /* reports failed in a row */
+    struct {
+        int kind; /* HID_KEYBOARD, HID_MOUSE, HID_POINTER; 0: channel not used */
+        int report_size;
+        struct hid_layout layout; /* HID_POINTER: where its fields are */
+    } channels[XHCI_CHANNELS];
 } devices[XHCI_MAX_SLOTS + 1];
-static uint32_t restart_slots; /* devices whose last report failed, one bit each */
+static uint32_t restart_channels; /* channels whose last report failed: bit slot*2+channel */
 
 static struct pci_device controller;
 static int controller_found;
@@ -91,11 +98,6 @@ static const char *controller_problem;
 static int port_count;
 static uint8_t port_in_use[MAX_PORTS + 1]; /* something on it was dealt with */
 static uint32_t pending_ports;             /* ports with news, one bit each */
-
-static const char *kind_name(int kind)
-{
-    return kind == HID_KEYBOARD ? "keyboard" : kind == HID_MOUSE ? "mouse" : "tablet";
-}
 
 static uint32_t little16(const uint8_t *bytes)
 {
@@ -107,11 +109,15 @@ static int get_descriptor(int slot, int type, uint16_t length)
     return xhci_control(slot, TO_HOST, GET_DESCRIPTOR, (uint16_t)(type << 8), 0, length);
 }
 
-/* Walk the configuration descriptor: a list of [length, type, ...] records. */
-static int parse_configuration(const uint8_t *d, int total, struct interface *found)
+/* Walk the configuration descriptor: a list of [length, type, ...] records.
+ * Fills found[] with its HID interfaces that have an interrupt-IN endpoint,
+ * and returns how many, or -1 if a record doesn't fit (a broken device). */
+static int parse_configuration(const uint8_t *d, int total, struct interface *found,
+                               int *first_class)
 {
     struct interface current = {0};
-    int have = 0, first_class = -1, companion_next = 0;
+    int count = 0, companion_next = 0;
+    *first_class = -1;
     for (int i = 0; i < total;) {
         int length = d[i];
         if (length < 2 || i + length > total) {
@@ -120,30 +126,26 @@ static int parse_configuration(const uint8_t *d, int total, struct interface *fo
         int type = d[i + 1];
         if (type == DESCRIPTOR_INTERFACE && length >= 9) {
             current = (struct interface){d[i + 2], d[i + 5], d[i + 6], d[i + 7], 0, 0, 0, 0, 0};
-            first_class = first_class < 0 ? current.class : first_class;
+            *first_class = *first_class < 0 ? current.class : *first_class;
         } else if (type == DESCRIPTOR_HID && length >= 9) {
             current.report_length = (int)little16(&d[i + 7]);
-        } else if (type == DESCRIPTOR_ENDPOINT && length >= 7 && !have &&
-                   current.class == CLASS_HID && (d[i + 2] & ENDPOINT_IN) &&
+        } else if (type == DESCRIPTOR_ENDPOINT && length >= 7 && count < XHCI_CHANNELS &&
+                   current.class == CLASS_HID && !current.endpoint && (d[i + 2] & ENDPOINT_IN) &&
                    (d[i + 3] & ENDPOINT_TYPE_MASK) == ENDPOINT_INTERRUPT) {
             current.endpoint = d[i + 2] & ENDPOINT_NUMBER;
             current.max_packet = (int)(little16(&d[i + 4]) & PACKET_SIZE_MASK);
             current.interval = d[i + 6];
-            *found = current;
-            have = companion_next = 1;
+            found[count++] = current;
+            companion_next = 1;
             i += length;
             continue;
         } else if (type == DESCRIPTOR_COMPANION && length >= 3 && companion_next) {
-            found->burst = d[i + 2]; /* USB-8: how many packets per interval, minus 1 */
+            found[count - 1].burst = d[i + 2]; /* USB-8: packets per interval, minus 1 */
         }
         companion_next = 0;
         i += length;
     }
-    if (!have) {
-        *found = (struct interface){0};
-        found->class = first_class;
-    }
-    return 0;
+    return count;
 }
 
 #ifdef USB_DEBUG
@@ -220,8 +222,9 @@ static int set_up_device(int slot, int port, int speed)
 #ifdef KERNEL_TEST_BADDESC
     buffer[CONFIG_HEADER_SIZE] = 0xee; /* test build (TST-22): a record longer than the rest */
 #endif
-    struct interface found;
-    if (parse_configuration(buffer, total, &found) != 0) {
+    struct interface found[XHCI_CHANNELS];
+    int first_class, count = parse_configuration(buffer, total, found, &first_class);
+    if (count < 0) {
         return failed(port, "broken configuration descriptor");
     }
     int configuration = buffer[5];
@@ -232,52 +235,86 @@ static int set_up_device(int slot, int port, int speed)
             speed, vendor, product, device_class, real_packet);
     dump("configuration", port, config, total);
     dump_report_descriptors(slot, port, config, total);
-    kprintf("usbdbg: port %d using interface %d endpoint %d, packet %d, interval %d, burst %d\n",
-            port, found.number, found.endpoint, found.max_packet, found.interval, found.burst);
 #endif
 
-    int kind = 0;
-    if (found.endpoint && found.subclass == SUBCLASS_BOOT && found.protocol == PROTOCOL_KEYBOARD) {
-        kind = HID_KEYBOARD;
-    } else if (found.endpoint && found.subclass == SUBCLASS_BOOT &&
-               found.protocol == PROTOCOL_MOUSE) {
-        kind = HID_MOUSE;
-    } else if (found.endpoint && found.report_length > 0) {
-        /* A HID device without the boot protocol: maybe an absolute pointer (HID-7). */
-        uint16_t length = (uint16_t)(found.report_length > XHCI_BUFFER_SIZE ? XHCI_BUFFER_SIZE
-                                                                             : found.report_length);
-        if (xhci_control(slot, TO_HOST_INTERFACE, GET_DESCRIPTOR, DESCRIPTOR_REPORT << 8,
-                         (uint16_t)found.number, length) == 0 &&
-            hid_parse_tablet(buffer, length) == 0) {
-            kind = HID_TABLET;
+    /* What each HID interface is: a boot keyboard or mouse, or a pointer
+     * described by its report descriptor (HID-7). Others are skipped. */
+    int used = 0;
+    devices[slot].name = 0;
+    for (int c = 0; c < count; c++) {
+        struct interface *f = &found[c];
+        int kind = 0;
+        if (f->subclass == SUBCLASS_BOOT && f->protocol == PROTOCOL_KEYBOARD) {
+            kind = HID_KEYBOARD;
+        } else if (f->subclass == SUBCLASS_BOOT && f->protocol == PROTOCOL_MOUSE) {
+            kind = HID_MOUSE;
+        } else if (f->report_length > 0) {
+            uint16_t length = (uint16_t)(f->report_length > XHCI_BUFFER_SIZE ? XHCI_BUFFER_SIZE
+                                                                              : f->report_length);
+            if (xhci_control(slot, TO_HOST_INTERFACE, GET_DESCRIPTOR, DESCRIPTOR_REPORT << 8,
+                             (uint16_t)f->number, length) == 0 &&
+                hid_parse_pointer(buffer, length, &devices[slot].channels[c].layout) == 0) {
+                kind = HID_POINTER;
+            }
+        }
+        devices[slot].channels[c].kind = kind;
+        used += kind != 0;
+#ifdef USB_DEBUG
+        kprintf("usbdbg: port %d channel %d: interface %d, kind %d, endpoint %d, packet %d, "
+                "interval %d, burst %d\n",
+                port, c, f->number, kind, f->endpoint, f->max_packet, f->interval, f->burst);
+#endif
+    }
+    for (int c = XHCI_CHANNELS - 1; c >= 0; c--) { /* the first channel names the device */
+        int kind = c < count ? devices[slot].channels[c].kind : 0;
+        if (kind == HID_KEYBOARD) {
+            devices[slot].name = "keyboard";
+        } else if (kind == HID_MOUSE || (kind == HID_POINTER && devices[slot].channels[c].layout.relative)) {
+            devices[slot].name = "mouse";
+        } else if (kind == HID_POINTER) {
+            devices[slot].name = "tablet";
         }
     }
-    if (!kind) {
+    if (!used) {
         kprintf("usb: unsupported device 0x%04x:0x%04x (class %d) on port %d\n", vendor, product,
-                device_class ? device_class : found.class, port);
+                device_class ? device_class : first_class, port);
+        devices[slot].name = 0;
         return -1;
     }
 
     if (xhci_control(slot, TO_DEVICE, SET_CONFIGURATION, (uint16_t)configuration, 0, 0) != 0) {
+        devices[slot].name = 0;
         return failed(port, "it refused its configuration");
     }
-    if (kind != HID_TABLET) {
-        xhci_control(slot, CLASS_TO_INTERFACE, SET_PROTOCOL, 0, (uint16_t)found.number, 0);
-    }
-    xhci_control(slot, CLASS_TO_INTERFACE, SET_IDLE, 0, (uint16_t)found.number, 0); /* may stall */
-    if (xhci_configure_interrupt_in(slot, found.endpoint, speed, found.max_packet, found.interval,
-                                    found.burst) != 0) {
-        return failed(port, "can't set up its endpoint");
+    for (int c = 0; c < count; c++) {
+        int kind = devices[slot].channels[c].kind;
+        uint16_t interface = (uint16_t)found[c].number;
+        if (!kind) {
+            continue;
+        }
+        if (kind != HID_POINTER) {
+            xhci_control(slot, CLASS_TO_INTERFACE, SET_PROTOCOL, 0, interface, 0); /* boot */
+        }
+        xhci_control(slot, CLASS_TO_INTERFACE, SET_IDLE, 0, interface, 0); /* may stall: fine */
+        if (xhci_configure_interrupt_in(slot, c, found[c].endpoint, speed, found[c].max_packet,
+                                        found[c].interval, found[c].burst) != 0) {
+            devices[slot].name = 0;
+            return failed(port, "can't set up its endpoint");
+        }
     }
 
-    devices[slot].kind = kind;
     devices[slot].port = port;
     devices[slot].failures = 0;
-    devices[slot].report_size = found.max_packet < XHCI_REPORT_SIZE ? found.max_packet
-                                                                    : XHCI_REPORT_SIZE;
-    hid_attach(kind);
-    xhci_request_report(slot, devices[slot].report_size);
-    kprintf("usb: %s on port %d\n", kind_name(kind), port);
+    for (int c = 0; c < count; c++) {
+        int kind = devices[slot].channels[c].kind;
+        int size = found[c].max_packet < XHCI_REPORT_SIZE ? found[c].max_packet : XHCI_REPORT_SIZE;
+        devices[slot].channels[c].report_size = size;
+        if (kind) {
+            hid_attach(kind);
+            xhci_request_report(slot, c, size);
+        }
+    }
+    kprintf("usb: %s on port %d\n", devices[slot].name, port);
     return 0;
 }
 
@@ -303,10 +340,15 @@ static void detach(int port)
 {
     port_in_use[port] = 0;
     for (int slot = 1; slot <= XHCI_MAX_SLOTS; slot++) {
-        if (devices[slot].kind && devices[slot].port == port) {
-            kprintf("usb: %s removed from port %d\n", kind_name(devices[slot].kind), port);
-            hid_detach(devices[slot].kind);
-            devices[slot].kind = 0;
+        if (devices[slot].name && devices[slot].port == port) {
+            kprintf("usb: %s removed from port %d\n", devices[slot].name, port);
+            for (int c = 0; c < XHCI_CHANNELS; c++) {
+                if (devices[slot].channels[c].kind) {
+                    hid_detach(devices[slot].channels[c].kind);
+                    devices[slot].channels[c].kind = 0;
+                }
+            }
+            devices[slot].name = 0;
             xhci_disable_slot(slot);
         }
     }
@@ -355,9 +397,10 @@ void usb_port_changed(int port)
     }
 }
 
-void usb_report_received(int slot, int length)
+void usb_report_received(int slot, int channel, int length)
 {
-    if (!devices[slot].kind) {
+    int kind = devices[slot].channels[channel].kind;
+    if (!devices[slot].name || !kind) {
         return; /* not ours any more */
     }
     if (length < 0) {
@@ -365,31 +408,31 @@ void usb_report_received(int slot, int length)
          * unplugged). Say so, and restart it from usb_poll: not from here,
          * we're in the middle of reading the controller's events. */
         console_start_line();
-        kprintf("usb: %s on port %d: a report failed (code %d)\n", kind_name(devices[slot].kind),
+        kprintf("usb: %s on port %d: a report failed (code %d)\n", devices[slot].name,
                 devices[slot].port, -length);
-        restart_slots |= 1u << slot;
+        restart_channels |= 1u << (slot * XHCI_CHANNELS + channel);
         return;
     }
     devices[slot].failures = 0;
 #ifdef USB_DEBUG
-    dump("report", devices[slot].port, xhci_report(slot), length);
+    dump(channel ? "report on channel 1" : "report on channel 0", devices[slot].port,
+         xhci_report(slot, channel), length);
 #endif
-    hid_report(devices[slot].kind, xhci_report(slot), length);
-    xhci_request_report(slot, devices[slot].report_size);
+    hid_report(kind, &devices[slot].channels[channel].layout, xhci_report(slot, channel), length);
+    xhci_request_report(slot, channel, devices[slot].channels[channel].report_size);
 }
 
-/* Get a device whose report failed going again, unless it keeps failing. */
-static void restart(int slot)
+/* Get a channel whose report failed going again, unless it keeps failing. */
+static void restart(int slot, int channel)
 {
-    if (!devices[slot].kind) {
+    if (!devices[slot].name || !devices[slot].channels[channel].kind) {
         return; /* unplugged meanwhile */
     }
-    if (++devices[slot].failures > MAX_FAILURES || xhci_restart_interrupt(slot) != 0) {
-        kprintf("usb: %s on port %d: giving up on it\n", kind_name(devices[slot].kind),
-                devices[slot].port);
+    if (++devices[slot].failures > MAX_FAILURES || xhci_restart_interrupt(slot, channel) != 0) {
+        kprintf("usb: %s on port %d: giving up on it\n", devices[slot].name, devices[slot].port);
         return;
     }
-    xhci_request_report(slot, devices[slot].report_size);
+    xhci_request_report(slot, channel, devices[slot].channels[channel].report_size);
 }
 
 void usb_poll(void)
@@ -413,9 +456,9 @@ void usb_poll(void)
             attach(port);
         }
     }
-    while (restart_slots) {
-        int slot = __builtin_ctz(restart_slots);
-        restart_slots &= ~(1u << slot);
-        restart(slot);
+    while (restart_channels) {
+        int bit = __builtin_ctz(restart_channels);
+        restart_channels &= ~(1u << bit);
+        restart(bit / XHCI_CHANNELS, bit % XHCI_CHANNELS);
     }
 }

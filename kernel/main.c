@@ -48,6 +48,10 @@ uint64_t kernel_boot_ticks;
  * They prove that exceptions are caught and reported (PRD 0001 acceptance
  * criteria 2 and 3) instead of hanging silently.
  */
+#if defined(KERNEL_TEST_HIDPARSE)
+void run_hidparse_test(void);
+#endif
+
 #if defined(KERNEL_TEST_STACK)
 /* Calls itself with 256 bytes of stack each time, until the stack runs into
  * the unmapped guard page below it (PRD 0005 MMU-7). "volatile" stops the
@@ -76,6 +80,8 @@ static void run_kernel_test(void)
 #elif defined(KERNEL_TEST_STACK)
     kprintf("KERNEL_TEST: recursing until the stack overflows into the guard page\n");
     kprintf("result %d\n", use_up_the_stack(0));
+#elif defined(KERNEL_TEST_HIDPARSE)
+    run_hidparse_test(); /* tests/hidparse.c */
 #endif
 }
 

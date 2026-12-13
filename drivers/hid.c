@@ -15,10 +15,12 @@
  * escape sequences ESC [ A to D. Held keys repeat after half a second (HID-2).
  *
  * A mouse's boot report is 3 bytes: buttons, then how far it moved in X and Y
- * (signed). A tablet (Parallels' and QEMU's pointer) says where the pointer
- * IS instead, as X and Y from 0 to some maximum. Tablets have no boot
- * protocol, so we read their "report descriptor", a little program in bytes
- * that describes each field of the report, and look for X, Y and the buttons.
+ * (signed). A tablet (QEMU's pointer) says where the pointer IS instead, as X
+ * and Y from 0 to some maximum. Pointers without the boot protocol come with
+ * a "report descriptor", a little program in bytes that describes each field
+ * of their reports: we look for X, Y and the buttons, and whether X and Y are
+ * absolute (where it is) or relative (how far it moved). Parallels' pointer
+ * has one interface of each kind and uses either, so we listen to both.
  *
  * Read next: drivers/screen.c (the pointer is drawn there), kernel/console.c.
  * Reference: USB HID 1.11 (appendix B: boot protocol; section 6.2.2: report
@@ -66,14 +68,6 @@ static uint64_t repeat_at;
 
 static struct hid_pointer pointer;
 static int pointers; /* mice and tablets attached */
-
-/* Where a tablet's fields are in its report (from the report descriptor). */
-struct field {
-    int offset, size; /* in bits; size 0: not found */
-    uint32_t maximum;
-};
-static struct field tablet_x, tablet_y, tablet_buttons[3];
-static int tablet_report_id;
 
 static uint64_t milliseconds_from_now(uint64_t ms)
 {
@@ -187,35 +181,51 @@ static uint32_t bits(const uint8_t *report, int length, int offset, int size)
     return value;
 }
 
-static void tablet_report(const uint8_t *report, int length)
+/* A field's value as a signed number: its top bit is the sign. */
+static int32_t signed_bits(const uint8_t *report, int length, const struct hid_field *field)
 {
-    if (tablet_report_id && report[0] != tablet_report_id) {
-        return; /* some other report this device sends */
+    uint32_t value = bits(report, length, field->offset, field->size);
+    if (field->size > 0 && field->size < 32 && (value >> (field->size - 1)) & 1) {
+        value |= ~0u << field->size; /* negative: fill the bits above with ones */
     }
-    int width, height;
-    pointer_area(&width, &height);
+    return (int32_t)value;
+}
+
+/* A report from a pointer described by a report descriptor (HID-7). */
+static void pointer_report(const struct hid_layout *layout, const uint8_t *report, int length)
+{
+    if (layout->report_id && (length < 1 || report[0] != layout->report_id)) {
+        return; /* some other report this interface sends */
+    }
     uint32_t buttons = 0;
     for (int i = 0; i < 3; i++) {
-        if (tablet_buttons[i].size && bits(report, length, tablet_buttons[i].offset, 1)) {
+        if (layout->buttons[i].size && bits(report, length, layout->buttons[i].offset, 1)) {
             buttons |= 1u << i;
         }
     }
+    if (layout->relative) {
+        move_pointer(pointer.x + signed_bits(report, length, &layout->x),
+                     pointer.y + signed_bits(report, length, &layout->y), buttons);
+        return;
+    }
     /* Scale 0..maximum to 0..width-1 (64-bit maths: no overflow). */
-    uint64_t x = bits(report, length, tablet_x.offset, tablet_x.size);
-    uint64_t y = bits(report, length, tablet_y.offset, tablet_y.size);
-    move_pointer((int)(x * (uint64_t)width / (tablet_x.maximum + 1)),
-                 (int)(y * (uint64_t)height / (tablet_y.maximum + 1)), buttons);
+    int width, height;
+    pointer_area(&width, &height);
+    uint64_t x = bits(report, length, layout->x.offset, layout->x.size);
+    uint64_t y = bits(report, length, layout->y.offset, layout->y.size);
+    move_pointer((int)(x * (uint64_t)width / (layout->x.maximum + 1)),
+                 (int)(y * (uint64_t)height / (layout->y.maximum + 1)), buttons);
 }
 
-void hid_report(int kind, const uint8_t *report, int length)
+void hid_report(int kind, const struct hid_layout *layout, const uint8_t *report, int length)
 {
     if (kind == HID_KEYBOARD) {
         keyboard_report(report, length);
     } else if (kind == HID_MOUSE && length >= 3) {
         int dx = (int8_t)report[1], dy = (int8_t)report[2];
         move_pointer(pointer.x + dx, pointer.y + dy, report[0]);
-    } else if (kind == HID_TABLET) {
-        tablet_report(report, length);
+    } else if (kind == HID_POINTER) {
+        pointer_report(layout, report, length);
     }
 }
 
@@ -255,8 +265,10 @@ void hid_pointer(struct hid_pointer *state)
  *           report size (bits per field), report count, report ID
  *   local   settings for the next main item only: usages ("X", "Y", "button 1")
  *   main    "Input": that many fields of that size are in the report, here
- * We follow it and note where X, Y and buttons 1-3 land. Everything else is
- * counted (for the bit positions) and skipped. */
+ * An interface can send several kinds of report, each starting with its own
+ * report ID byte, so we keep the bit position for each ID separately. We note
+ * where X, Y and buttons 1-3 land, and use the first report that has X and Y.
+ * Everything else is counted (for the bit positions) and skipped. */
 #define ITEM_MAIN        0
 #define ITEM_GLOBAL      1
 #define ITEM_LOCAL       2
@@ -269,6 +281,7 @@ void hid_pointer(struct hid_pointer *state)
 #define LOCAL_USAGE      0
 #define LOCAL_USAGE_MIN  1
 #define INPUT_CONSTANT   1    /* padding, not data */
+#define INPUT_RELATIVE   4    /* how far it moved, not where it is */
 #define LONG_ITEM        0xfe /* a rare item form, skipped whole */
 #define PAGE_DESKTOP     1
 #define PAGE_BUTTON      9
@@ -277,31 +290,55 @@ void hid_pointer(struct hid_pointer *state)
 #define MAX_USAGES       8
 #define USAGE_MASK       0xffff /* a 4-byte usage holds its page in the top half */
 #define REPORT_ID_BITS   8
+#define MAX_REPORTS      4    /* report IDs we keep track of per interface */
 
-/* The field at `bit` has this page and usage: is it one we want? */
-static void note_field(uint32_t page, uint32_t usage, int bit, int size, uint32_t maximum)
+/* One kind of report: its ID, how many bits we've counted, what's where. */
+struct report {
+    int id, bit;
+    struct hid_layout layout;
+};
+
+/* The field at the report's current bit has this page and usage: one we want? */
+static void note_field(struct report *r, uint32_t page, uint32_t usage, int size,
+                       uint32_t maximum, int relative)
 {
-    struct field field = {bit, size, maximum};
-    if (page == PAGE_DESKTOP && usage == USAGE_X && !tablet_x.size) {
-        tablet_x = field;
-    } else if (page == PAGE_DESKTOP && usage == USAGE_Y && !tablet_y.size) {
-        tablet_y = field;
-    } else if (page == PAGE_BUTTON && usage >= 1 && usage <= 3 && !tablet_buttons[usage - 1].size) {
-        tablet_buttons[usage - 1] = field;
+    struct hid_field field = {r->bit, size, maximum};
+    struct hid_layout *layout = &r->layout;
+    if (page == PAGE_DESKTOP && usage == USAGE_X && !layout->x.size) {
+        layout->x = field;
+        layout->relative = relative;
+    } else if (page == PAGE_DESKTOP && usage == USAGE_Y && !layout->y.size) {
+        layout->y = field;
+    } else if (page == PAGE_BUTTON && usage >= 1 && usage <= 3 && !layout->buttons[usage - 1].size) {
+        layout->buttons[usage - 1] = field;
     }
 }
 
-int hid_parse_tablet(const uint8_t *d, int length)
+/* The report with this ID: found, or started (its fields begin after the ID byte). */
+static struct report *find_report(struct report *reports, int *count, int id)
+{
+    for (int i = 0; i < *count; i++) {
+        if (reports[i].id == id) {
+            return &reports[i];
+        }
+    }
+    if (*count == MAX_REPORTS) {
+        return 0;
+    }
+    reports[*count] = (struct report){id, id ? REPORT_ID_BITS : 0, {0}};
+    reports[*count].layout.report_id = id;
+    return &reports[(*count)++];
+}
+
+int hid_parse_pointer(const uint8_t *d, int length, struct hid_layout *layout)
 {
     uint32_t page = 0, maximum = 0, size = 0, count = 0, usage_min = 0;
     uint32_t usages[MAX_USAGES];
-    int usage_count = 0, bit = 0;
+    int usage_count = 0, report_count = 0;
+    struct report reports[MAX_REPORTS];
+    struct report *current = find_report(reports, &report_count, 0);
 
-    memset(&tablet_x, 0, sizeof(tablet_x));
-    memset(&tablet_y, 0, sizeof(tablet_y));
-    memset(tablet_buttons, 0, sizeof(tablet_buttons));
-    tablet_report_id = 0;
-    for (int i = 0; i < length;) {
+    for (int i = 0; i < length && current;) {
         uint8_t prefix = d[i];
         if (prefix == LONG_ITEM) {
             i += 3 + (i + 1 < length ? d[i + 1] : 0);
@@ -327,9 +364,8 @@ int hid_parse_tablet(const uint8_t *d, int length)
                 size = value;
             } else if (tag == GLOBAL_COUNT) {
                 count = value;
-            } else if (tag == GLOBAL_REPORT_ID && !tablet_x.size) {
-                tablet_report_id = (int)value;
-                bit = REPORT_ID_BITS; /* a new report: its fields start after the ID byte */
+            } else if (tag == GLOBAL_REPORT_ID) {
+                current = find_report(reports, &report_count, (int)value);
             }
         } else if (type == ITEM_LOCAL) {
             if (tag == LOCAL_USAGE && usage_count < MAX_USAGES) {
@@ -345,26 +381,31 @@ int hid_parse_tablet(const uint8_t *d, int length)
                     uint32_t usage = usage_count ? usages[k < (uint32_t)usage_count ? k : (uint32_t)usage_count - 1]
                                                  : usage_min + k;
                     if (!(value & INPUT_CONSTANT)) {
-                        note_field(page, usage, bit, (int)size, maximum);
+                        note_field(current, page, usage, (int)size, maximum,
+                                   (value & INPUT_RELATIVE) != 0);
                     }
-                    bit += (int)size;
+                    current->bit += (int)size;
                 }
             }
             usage_count = 0; /* local settings end with each main item */
             usage_min = 0;
         }
     }
-    if (!tablet_x.size || !tablet_y.size) {
-        return -1;
-    }
+    for (int i = 0; i < report_count; i++) {
+        *layout = reports[i].layout;
+        if (layout->x.size && layout->y.size) {
+            layout->x.maximum = layout->x.maximum ? layout->x.maximum : 1;
+            layout->y.maximum = layout->y.maximum ? layout->y.maximum : 1;
 #ifdef USB_DEBUG
-    kprintf("usbdbg: tablet: report ID %d, X at bit %d (%d bits, max %u), Y at bit %d (%d bits, "
-            "max %u), buttons at bits %d %d %d\n",
-            tablet_report_id, tablet_x.offset, tablet_x.size, tablet_x.maximum, tablet_y.offset,
-            tablet_y.size, tablet_y.maximum, tablet_buttons[0].offset, tablet_buttons[1].offset,
-            tablet_buttons[2].offset);
+            kprintf("usbdbg: pointer: report ID %d, %s, X at bit %d (%d bits, max %u), Y at bit "
+                    "%d (%d bits), buttons at bits %d %d %d\n",
+                    layout->report_id, layout->relative ? "relative" : "absolute",
+                    layout->x.offset, layout->x.size, layout->x.maximum, layout->y.offset,
+                    layout->y.size, layout->buttons[0].offset, layout->buttons[1].offset,
+                    layout->buttons[2].offset);
 #endif
-    tablet_x.maximum = tablet_x.maximum ? tablet_x.maximum : 1;
-    tablet_y.maximum = tablet_y.maximum ? tablet_y.maximum : 1;
-    return 0;
+            return 0;
+        }
+    }
+    return -1;
 }

@@ -165,9 +165,9 @@ static struct {
 static uint8_t scratchpads[MAX_SCRATCHPADS][PAGE] DMA __attribute__((aligned(PAGE)));
 static struct slot_memory {
     struct trb ep0_ring[RING_TRBS] __attribute__((aligned(64)));
-    struct trb interrupt_ring[RING_TRBS] __attribute__((aligned(64)));
+    struct trb interrupt_rings[XHCI_CHANNELS][RING_TRBS] __attribute__((aligned(64)));
     uint8_t buffer[XHCI_BUFFER_SIZE] __attribute__((aligned(64)));
-    uint8_t report[XHCI_REPORT_SIZE] __attribute__((aligned(64)));
+    uint8_t reports[XHCI_CHANNELS][XHCI_REPORT_SIZE] __attribute__((aligned(64)));
     uint8_t input[MAX_CONTEXTS * BIG_CONTEXT] __attribute__((aligned(64)));
     uint8_t output[(MAX_CONTEXTS - 1) * BIG_CONTEXT] __attribute__((aligned(64)));
 } slot_memory[XHCI_MAX_SLOTS + 1] DMA __attribute__((aligned(PAGE))); /* by slot ID; 0 unused */
@@ -176,9 +176,13 @@ static struct slot_memory {
 static uint64_t base, operational, runtime, doorbells;
 static uint32_t context_size; /* 32 or 64 bytes */
 static int port_count, slot_count;
-static struct ring command_ring, ep0_rings[XHCI_MAX_SLOTS + 1], interrupt_rings[XHCI_MAX_SLOTS + 1];
-static int interrupt_endpoint[XHCI_MAX_SLOTS + 1]; /* its "device context index" */
-static int report_length[XHCI_MAX_SLOTS + 1];
+/* A device's interrupt endpoints, by channel (one per HID interface we use):
+ * their rings, "device context index" (0: not set up) and report sizes. */
+static struct ring command_ring, ep0_rings[XHCI_MAX_SLOTS + 1];
+static struct ring interrupt_rings[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
+static int interrupt_endpoint[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
+static int report_length[XHCI_MAX_SLOTS + 1][XHCI_CHANNELS];
+static int last_endpoint[XHCI_MAX_SLOTS + 1]; /* the highest context index in use */
 static int ports_and_speeds[XHCI_MAX_SLOTS + 1][2]; /* each slot's port and speed */
 static unsigned int event_next;
 static uint32_t event_cycle = 1;
@@ -299,7 +303,11 @@ static void handle_event(const struct trb *event)
         if (endpoint == 1) { /* endpoint 0, the control endpoint */
             control_result.code = code;
             control_result.done = 1;
-        } else if (endpoint == interrupt_endpoint[slot]) {
+        }
+        for (int channel = 0; channel < XHCI_CHANNELS; channel++) {
+            if (endpoint != interrupt_endpoint[slot][channel]) {
+                continue;
+            }
 #ifdef KERNEL_TEST_LOSTREPORT
             static int reports;
             if (++reports == 3) {
@@ -308,7 +316,8 @@ static void handle_event(const struct trb *event)
 #endif
             int ok = code == CODE_SUCCESS || code == CODE_SHORT_PACKET;
             int residue = (int)(event->status & LENGTH_MASK);
-            usb_report_received(slot, ok ? report_length[slot] - residue : -(int)code);
+            usb_report_received(slot, channel,
+                                ok ? report_length[slot][channel] - residue : -(int)code);
         }
     } else if (type == TRB_PORT_EVENT) {
         usb_port_changed((int)(event->parameter_low >> 24));
@@ -509,7 +518,8 @@ int xhci_enable_slot(void)
     if (slot < 1 || slot > slot_count) {
         return -1;
     }
-    interrupt_endpoint[slot] = 0;
+    memset(interrupt_endpoint[slot], 0, sizeof(interrupt_endpoint[slot]));
+    last_endpoint[slot] = 1;
     return slot;
 }
 
@@ -517,7 +527,7 @@ void xhci_disable_slot(int slot)
 {
     command(0, TRB_DISABLE_SLOT, slot);
     shared.context_pointers[slot] = 0;
-    interrupt_endpoint[slot] = 0;
+    memset(interrupt_endpoint[slot], 0, sizeof(interrupt_endpoint[slot]));
 }
 
 /* Fill in the input context's slot context: speed, port, last endpoint used. */
@@ -565,9 +575,9 @@ uint8_t *xhci_buffer(int slot)
     return slot_memory[slot].buffer;
 }
 
-uint8_t *xhci_report(int slot)
+uint8_t *xhci_report(int slot, int channel)
 {
-    return slot_memory[slot].report;
+    return slot_memory[slot].reports[channel];
 }
 
 int xhci_control(int slot, uint8_t request_type, uint8_t request, uint16_t value,
@@ -610,46 +620,50 @@ static uint32_t interval_exponent(int speed, int interval)
     return exponent;
 }
 
-int xhci_configure_interrupt_in(int slot, int endpoint, int speed, int max_packet,
+int xhci_configure_interrupt_in(int slot, int channel, int endpoint, int speed, int max_packet,
                                 int interval, int max_burst)
 {
     struct slot_memory *memory = &slot_memory[slot];
+    struct trb *trbs = memory->interrupt_rings[channel];
     int index = endpoint * 2 + 1; /* device context index: IN endpoints are the odd ones */
     uint32_t payload = (uint32_t)(max_packet * (max_burst + 1));
 
+    /* Add this endpoint; endpoints added before stay as they are. */
     memset(memory->input, 0, sizeof(memory->input));
-    ring_init(&interrupt_rings[slot], memory->interrupt_ring);
+    ring_init(&interrupt_rings[slot][channel], trbs);
+    last_endpoint[slot] = index > last_endpoint[slot] ? index : last_endpoint[slot];
     context(memory->input, 0)[1] = ADD_SLOT | (1u << index);
-    fill_slot_context(memory, ports_and_speeds[slot][1], ports_and_speeds[slot][0], index);
+    fill_slot_context(memory, ports_and_speeds[slot][1], ports_and_speeds[slot][0],
+                      last_endpoint[slot]);
     uint32_t *ep = context(memory->input, index + 1);
     ep[0] = interval_exponent(speed, interval) << EP_INTERVAL_SHIFT;
     ep[1] = EP_ERRORS | EP_TYPE_INTERRUPT_IN << EP_TYPE_SHIFT |
             (uint32_t)max_burst << EP_BURST_SHIFT | (uint32_t)max_packet << EP_PACKET_SHIFT;
-    ep[2] = (uint32_t)(uint64_t)memory->interrupt_ring | DEQUEUE_CYCLE;
-    ep[3] = (uint32_t)((uint64_t)memory->interrupt_ring >> 32);
+    ep[2] = (uint32_t)(uint64_t)trbs | DEQUEUE_CYCLE;
+    ep[3] = (uint32_t)((uint64_t)trbs >> 32);
     ep[4] = (uint32_t)max_packet | payload << EP_PAYLOAD_SHIFT;
     if (command((uint64_t)memory->input, TRB_CONFIGURE_EP, slot) != 0) {
         return -1;
     }
-    interrupt_endpoint[slot] = index;
+    interrupt_endpoint[slot][channel] = index;
     return 0;
 }
 
-void xhci_request_report(int slot, int length)
+void xhci_request_report(int slot, int channel, int length)
 {
-    report_length[slot] = length;
-    ring_push(&interrupt_rings[slot], (uint64_t)slot_memory[slot].report, (uint32_t)length,
-              TRB_NORMAL << TRB_TYPE_SHIFT | TRB_IOC | TRB_SHORT_OK);
-    ring_doorbell(slot, (uint32_t)interrupt_endpoint[slot]);
+    report_length[slot][channel] = length;
+    ring_push(&interrupt_rings[slot][channel], (uint64_t)slot_memory[slot].reports[channel],
+              (uint32_t)length, TRB_NORMAL << TRB_TYPE_SHIFT | TRB_IOC | TRB_SHORT_OK);
+    ring_doorbell(slot, (uint32_t)interrupt_endpoint[slot][channel]);
 }
 
 /* After a failed report, the endpoint is "halted" (or, if we only gave up on
  * it, still "running"). Either way: stop it, point it at the next free TRB
  * of its ring, and it's ready for xhci_request_report() again. */
-int xhci_restart_interrupt(int slot)
+int xhci_restart_interrupt(int slot, int channel)
 {
-    int index = interrupt_endpoint[slot];
-    struct ring *ring = &interrupt_rings[slot];
+    int index = interrupt_endpoint[slot][channel];
+    struct ring *ring = &interrupt_rings[slot][channel];
     if (!index) {
         return -1;
     }
