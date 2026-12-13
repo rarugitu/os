@@ -144,7 +144,7 @@ fn park_other_cores() {
         // (null plus something) to the compiler's checks.
         // SAFETY: the firmware reserved these slots for exactly this.
         unsafe {
-            core::arch::asm!("str {}, [{}]", in(reg) park_core as usize, in(reg) slot,
+            core::arch::asm!("str {}, [{}]", in(reg) park_core as *const () as usize, in(reg) slot,
                              options(nostack));
         }
     }

@@ -1,0 +1,14 @@
+# rust-toolchain.toml — which Rust compiler builds Heniek
+#
+# rustup (the Rust installer) reads this file whenever `rustc` runs in this
+# folder, and downloads exactly this version and these extras the first time.
+# So everyone (and CI) builds Heniek with the same compiler.
+#
+#   targets     the machines we compile for: the kernel and the shell (bare
+#               64-bit ARM, no floating point), and the EFI loader (UEFI)
+#   components  rustfmt (formatting), clippy (extra checks), llvm-tools
+[toolchain]
+channel = "1.100.1"
+targets = ["aarch64-unknown-none-softfloat", "aarch64-unknown-uefi"]
+components = ["rustfmt", "clippy", "llvm-tools"]
+profile = "minimal"
