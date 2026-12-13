@@ -364,17 +364,28 @@ static int set_up_device(int slot, const struct xhci_place *place, int depth)
                 f->burst);
 #endif
     }
-    for (int c = XHCI_CHANNELS - 1; c >= 0; c--) { /* the first channel names the device */
-        int kind = c < count ? devices[slot].channels[c].kind : 0;
+    /* Its name says everything it has: many mice have a keyboard interface
+     * too (for extra buttons), so they're a "keyboard and mouse". A pointer
+     * is a "mouse" if it moves by steps, a "tablet" if it says where it is. */
+    int keyboard = 0;
+    const char *pointer = 0;
+    for (int c = 0; c < count; c++) {
+        int kind = devices[slot].channels[c].kind;
+        int relative = kind == HID_MOUSE || devices[slot].channels[c].layout.relative;
         if (kind == KIND_HUB) {
             devices[slot].name = "hub";
         } else if (kind == HID_KEYBOARD) {
-            devices[slot].name = "keyboard";
-        } else if (kind == HID_MOUSE || (kind == HID_POINTER && devices[slot].channels[c].layout.relative)) {
-            devices[slot].name = "mouse";
-        } else if (kind == HID_POINTER) {
-            devices[slot].name = "tablet";
+            keyboard = 1;
+        } else if (kind && !pointer) {
+            pointer = relative ? "mouse" : "tablet";
         }
+    }
+    if (keyboard) {
+        devices[slot].name = !pointer ? "keyboard"
+                             : strcmp(pointer, "mouse") == 0 ? "keyboard and mouse"
+                                                             : "keyboard and tablet";
+    } else if (pointer) {
+        devices[slot].name = pointer;
     }
     if (!used) {
         kprintf("usb: unsupported device 0x%04x:0x%04x (class %d) on port %s\n", vendor, product,
