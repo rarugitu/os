@@ -149,6 +149,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | HID-4 | P0 | The pointer is drawn on the screen (0009) and never damages text: what's under it is drawn again from the screen's text grid when it moves. |
 | HID-5 | P0 | `SYSCALL_MOUSE` (6) and the `mouse` command: prints `x=… y=… buttons=L-R` on each change and returns on any key. With no mouse, it prints `no mouse` and returns. |
 | HID-6 | P0 | `kernel/console.c` input: the UART first, then the USB keyboard. Both always work. |
+| HID-8 | P0 | **Devices with several HID interfaces** (added after the Parallels runs, V8): up to two interfaces per device are used, each with its own interrupt endpoint and report layout. A pointer's X and Y may be absolute or relative (the descriptor's input flags say which), and an interface's reports are told apart by report ID. Parallels' pointer has an absolute interface and a relative one, and uses the relative one after a guest reboot. |
 | HID-7 | P0 | **Absolute pointers (tablets)**, which have no boot protocol: the driver reads the HID report descriptor just far enough to find the X and Y fields (Generic Desktop page, with their logical maximum) and the buttons, and scales X and Y to the screen. Anything else in the descriptor is skipped. The `mouse` command works the same for both kinds. |
 
 ### Testing
@@ -163,6 +164,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-25 | P0 | The UEFI path: `tests/efi_usb.txt` under QEMU `virt` + edk2 + `qemu-xhci` + `usb-kbd` + `usb-tablet`, booted through the EFI loader. Checks the firmware hand-over (USB-7), the ECAM address from the boot info record (PCI-5), typing with `sendkey`, and the absolute pointer (HID-7) with `mouse_move`. A SuperSpeed `-device usb-storage` on the same controller checks USB-8. |
 | TST-26 | P0 | A `KERNEL_TEST=lostreport` build pretends the third report failed: `tests/usb_lostreport.txt` checks the message and that the mouse keeps moving (USB-9). |
 | TST-27 | P0 | `tests/efi_usb_reboot.txt`: the UEFI path again, with `reboot` restarting the machine: the tablet and keyboard work before and after, after the firmware has taken the controller back from Heniek. |
+| TST-28 | P0 | A `KERNEL_TEST=hidparse` build runs the report descriptor parser on Parallels' recorded descriptors and feeds it absolute and relative reports (`tests/hidparse.c`, `tests/hidparse.txt`): QEMU has no device with both kinds (HID-8). |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
 ## Acceptance criteria
@@ -250,8 +252,12 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   unplug and re-plug is seen as both.
 - **Keyboard:** the keys `\`/`|` and `#`/`~` (the ISO key) both exist. Escape is 0x1b,
   Backspace 0x7f. Auto-repeat runs in `hid_getc()`, only while the queue is empty.
-- **Tablets (HID-7):** the report descriptor parser follows usage page, logical maximum,
-  report size, count and ID, usages and usage ranges, and input items. QEMU's tablet
+- **Tablets (HID-7, HID-8):** the report descriptor parser follows usage page, logical
+  maximum, report size, count and ID (with a bit position per report ID), usages and usage
+  ranges, and input items, including whether they're relative.
+- **Debugging:** `USB_DEBUG=1` (for example `make parallels USB_DEBUG=1`) prints each
+  device's descriptors, every HID interface's report descriptor, port changes and every
+  report, in hex. That's how V8 was answered. QEMU's tablet
   reports 0..32767 on each axis; the kernel scales that to the screen, or to 1024×768
   without one.
 - **One interrupt endpoint per device:** the first HID interface with an interrupt-IN
@@ -314,9 +320,15 @@ None. Q1–Q3 became D2–D4.
   screen, 0009), virtio-vsock and a Parallels device (`1ab8:4000`), none of which Heniek
   uses. (Under QEMU + edk2 the probe sees `qemu-xhci` at `00:01.0` with a keyboard and a
   tablet on ports 5 and 6, both high speed.)
-- [ ] V8: In Parallels: which of the two SuperSpeed devices is the keyboard, and is the
-  other an absolute tablet or a relative mouse? Does it support the boot protocol? (Needs
-  the USB driver's own enumeration messages, USB-6.) No hubs (V7).
+- [x] V8: In Parallels (`make parallels USB_DEBUG=1`, 2026-12-13): port 1 is the pointer,
+  `203a:fffc`, port 2 the keyboard, `203a:fffb`; both SuperSpeed, endpoint 0 packet 512,
+  interrupt endpoints of 64 bytes. The pointer has **two HID interfaces, neither boot
+  protocol**: interface 0 absolute (report ID 1: 8 buttons, X and Y 0..32767, wheel,
+  AC pan) and interface 1 relative (report ID 2: the same, X and Y −32767..32767). On a
+  fresh start Parallels moves the absolute one; after a guest `reboot` it moves the
+  relative one, and the absolute one only reports on focus changes (HID-8). The keyboard's
+  interface 0 is a boot keyboard; interface 1 (report IDs 1–3: keys, media keys, system
+  control) isn't used. When the window gets focus, Parallels presses Num Lock twice.
 
 ## References
 
@@ -349,3 +361,6 @@ None. Q1–Q3 became D2–D4.
 - 2026-12-13: First Parallels run: typing and the pointer work, but after a `reboot` the
   tablet stopped after one report. Ports are now always reset, failed reports are reported
   and recovered (USB-9), with new tests TST-26 and TST-27.
+- 2026-12-13: V8 answered with a `USB_DEBUG=1` build: Parallels' pointer has an absolute
+  and a relative interface, and moves the relative one after a reboot. Both are used now
+  (HID-8, TST-28).

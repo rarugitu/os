@@ -13,17 +13,28 @@
 
 #define HID_KEYBOARD 1 /* boot protocol: 8-byte reports of keys held down */
 #define HID_MOUSE    2 /* boot protocol: buttons and relative movement */
-#define HID_TABLET   3 /* absolute X and Y, found in its report descriptor (HID-7) */
+#define HID_POINTER  3 /* X, Y and buttons found in its report descriptor (HID-7) */
+
+/* Where a pointer's fields are in its reports, from its report descriptor. */
+struct hid_field {
+    int offset, size; /* in bits; size 0: not found */
+    uint32_t maximum; /* the largest value, for absolute X and Y */
+};
+struct hid_layout {
+    int report_id; /* the first byte of its reports, or 0 if they have none */
+    int relative;  /* 1: X and Y say how far it moved; 0: where it is */
+    struct hid_field x, y, buttons[3];
+};
 
 /* A device of this kind appeared, or went away. */
 void hid_attach(int kind);
 void hid_detach(int kind);
 
-/* Read a tablet's report descriptor: 0 if X, Y and buttons were found. */
-int hid_parse_tablet(const uint8_t *descriptor, int length);
+/* Read a pointer's report descriptor: 0 if X and Y were found (*layout says where). */
+int hid_parse_pointer(const uint8_t *descriptor, int length, struct hid_layout *layout);
 
-/* A report arrived from a device of this kind. */
-void hid_report(int kind, const uint8_t *report, int length);
+/* A report arrived from an interface of this kind (for HID_POINTER, with this layout). */
+void hid_report(int kind, const struct hid_layout *layout, const uint8_t *report, int length);
 
 /* The next character typed on a USB keyboard, or -1 if there is none. */
 int hid_getc(void);
