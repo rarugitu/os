@@ -56,7 +56,9 @@ themselves (descriptors), and how a key press becomes a character.
 - USB storage, network, audio, or any device class other than keyboards and pointing
   devices. General report-protocol HID parsing (gaming mice, media keys) is out too; only
   the absolute pointer of HID-7 reads a report descriptor, and only for X, Y and buttons.
-- Interrupts (MSI), and USB 3 SuperSpeed devices other than hubs passing USB 2 through.
+- Interrupts (MSI). SuperSpeed (USB 3) is supported only as far as keyboards and pointing
+  devices need it, because Parallels presents its keyboard and mouse as SuperSpeed devices
+  (USB-8); no SuperSpeed hubs, streams or bursts beyond what those need.
 - The USB-C port (it's a different controller, DWC2, used for power).
 - Keyboard layouts other than US ANSI (D2); Unicode characters.
 - Mouse support in user programs beyond the `mouse` command's system call.
@@ -68,10 +70,10 @@ themselves (descriptors), and how a key press becomes a character.
 | Layer | On a Pi 4B | In a Parallels VM | Under QEMU `virt` (CI) |
 |-------|------------|-------------------|------------------------|
 | PCIe host | Broadcom STB PCIe controller at `0xFD50_0000`. It needs a reset and link training, and its config space is reached through an index/data register pair. | Standard ECAM. Its address comes from the ACPI MCFG table, read by the EFI loader and passed in the boot info record (0009 PAR-2). | Standard ECAM: at a fixed address with `make run`, from MCFG when started through UEFI. |
-| Memory window | CPU `0x6_0000_0000` → PCI `0xF800_0000` (outbound). PCI addresses 0–3 GiB → RAM (inbound, for DMA). | The firmware has already assigned the controller's BAR: keep it. | Assigned by us with `make run` (`0x1000_0000–0x3EFE_FFFF`); by edk2 under UEFI (it chose `0x80_0000_4000` in our probe). |
-| USB controller | VL805 (PCI ID `1106:3483`) on bus 1. On newer boards the GPU loads its firmware when told, through the mailbox (tag `0x0003_0058`). | A virtual xHCI controller (Linux reports it at `00:03.0`); the probe will tell its ID (V7). | `qemu-xhci`. |
-| First hub | VIA VL817-style USB 2 hub on the VL805's USB 2 root port: every keyboard and mouse sits behind it. | Probably none: devices directly on the root ports (V8). | `-device usb-hub`, optional per test. |
-| Pointing device | A USB mouse: relative movement, boot protocol. | Probably an absolute "tablet", so the pointer follows the Mac's cursor (V8, HID-7). | `usb-mouse` (relative) and `usb-tablet` (absolute). |
+| Memory window | CPU `0x6_0000_0000` → PCI `0xF800_0000` (outbound). PCI addresses 0–3 GiB → RAM (inbound, for DMA). | ECAM at `0x0230_0000`, bus 0 only. The firmware has already assigned the controller's BAR: keep it. | Assigned by us with `make run` (`0x1000_0000–0x3EFE_FFFF`); by edk2 under UEFI (it chose `0x80_0000_4000` in our probe). |
+| USB controller | VL805 (PCI ID `1106:3483`) on bus 1. On newer boards the GPU loads its firmware when told, through the mailbox (tag `0x0003_0058`). | An NEC uPD720200 xHCI (`1033:0194`) at `00:03.0`, 14 ports, registers at `0x1401_1000` (V7). | `qemu-xhci`. |
+| First hub | VIA VL817-style USB 2 hub on the VL805's USB 2 root port: every keyboard and mouse sits behind it. | None: two devices directly on root ports 1 and 2 (V7). | `-device usb-hub`, optional per test. |
+| Pointing device | A USB mouse: relative movement, boot protocol. | One of the two **SuperSpeed** devices; probably an absolute "tablet", so the pointer follows the Mac's cursor (V8, HID-7). | `usb-mouse` (relative) and `usb-tablet` (absolute). |
 
 So **hub support is required** on the Pi, not optional. Keyboards and mice are low-speed
 or full-speed devices behind a high-speed hub, so the controller needs that hub's
@@ -133,6 +135,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 2 (via hub 1)`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
 
 | USB-7 | P0 | **Taking the controller from the firmware:** UEFI firmware uses the xHCI controller itself (for its own keyboard). Before resetting it, the driver follows the "USB legacy support" capability: it sets "OS owned" and waits (with a timeout) until the firmware clears "BIOS owned" (xHCI 1.2, section 4.22.1). This is needed on every UEFI machine, harmless elsewhere. |
+| USB-8 | P0 | **SuperSpeed devices** (Parallels' keyboard and mouse): a port reporting speed 4 gets a slot context with that speed and route string 0; endpoint 0's maximum packet size is 512 bytes (the device descriptor's `bMaxPacketSize0` is an exponent, 9, for SuperSpeed); the configuration descriptor's SuperSpeed endpoint companion descriptors are skipped correctly, and their `bMaxBurst` goes into the endpoint context. QEMU's keyboard and tablet are only high speed, so CI enumerates a SuperSpeed `usb-storage` device instead: it must be identified and reported as unsupported, which exercises the whole SuperSpeed path (TST-25). |
 
 ### Keyboard and mouse
 
@@ -155,7 +158,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-20 | P0 | `tests/usb_hub.txt`: the same keyboard behind `usb-hub` nested three deep under QEMU: one hub standing in for the Pi's built-in hub, plus the two levels below it (D4). |
 | TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Heniek prints the attach and detach messages, and typing works on the new keyboard. |
 | TST-21 | P1 | `tests/usb_none.txt`: `qemu-xhci` with no devices, and also no controller at all. The shell works over serial, and the messages say so. |
-| TST-25 | P0 | The UEFI path: `tests/efi_usb.txt` under QEMU `virt` + edk2 + `qemu-xhci` + `usb-kbd` + `usb-tablet`, booted through the EFI loader. Checks the firmware hand-over (USB-7), the ECAM address from the boot info record (PCI-5), typing with `sendkey`, and the absolute pointer (HID-7) with `mouse_move`. |
+| TST-25 | P0 | The UEFI path: `tests/efi_usb.txt` under QEMU `virt` + edk2 + `qemu-xhci` + `usb-kbd` + `usb-tablet`, booted through the EFI loader. Checks the firmware hand-over (USB-7), the ECAM address from the boot info record (PCI-5), typing with `sendkey`, and the absolute pointer (HID-7) with `mouse_move`. A SuperSpeed `-device usb-storage` on the same controller checks USB-8. |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
 ## Acceptance criteria
@@ -199,7 +202,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
   Parallels' xHCI has rough edges: the hand-over (USB-7) and every wait need timeouts.
 - **T7, size for Parallels:** the loader grows by the MCFG lookup (about 20 lines; the GOP
   part is 0009's). The kernel grows by PCI-5 (about 30 lines), USB-7 (about 25) and HID-7
-  (about 120). That still fits 5,500 lines.
+  (about 120) and USB-8 (about 60). That still fits 5,500 lines.
 
 ## Alternatives considered
 
@@ -244,14 +247,17 @@ None. Q1–Q3 became D2–D4.
   exercise the transaction-translator path. Note that in the tests' README.
 - [ ] V6: How fast polling must be for no lost keys, and whether a busy shell command (a
   long `help`) can miss a key. (The event ring should queue them.)
-- [ ] V7: In Parallels, run `make parallels LOADER_DEBUG=1` and record the probe's PCI
-  list: the xHCI controller's ID and BAR, its ports, and what's plugged in at which speed.
-  If there's no xHCI, or the keyboard isn't on it, stop and rethink before writing code.
-  (Under QEMU + edk2 the probe sees `qemu-xhci` at `00:01.0` with a keyboard and a tablet on
-  ports 5 and 6, both high speed, as of 2026-12-13.)
-- [ ] V8: In Parallels: is the pointing device an absolute tablet or a relative mouse, and
-  does it support the boot protocol? Are there hubs? (Needs the USB driver's own
-  enumeration messages, USB-6.)
+- [x] V7: The probe in Parallels (M5 Mac, 2026-12-13): ECAM at `0x0230_0000`, bus 0 only.
+  An NEC uPD720200 xHCI (`1033:0194`) at `00:03.0` with 14 ports and BAR0 `0x1401_1000`;
+  **two SuperSpeed devices on ports 1 and 2** (PORTSC `0x1203`: connected, enabled, link
+  in U0), no hubs; no "USB legacy support" capability, so USB-7 has nothing to do there.
+  Also on the bus: an EHCI controller (`8086:265c`), HD audio, virtio-net, virtio-gpu (the
+  screen, 0009), virtio-vsock and a Parallels device (`1ab8:4000`), none of which Heniek
+  uses. (Under QEMU + edk2 the probe sees `qemu-xhci` at `00:01.0` with a keyboard and a
+  tablet on ports 5 and 6, both high speed.)
+- [ ] V8: In Parallels: which of the two SuperSpeed devices is the keyboard, and is the
+  other an absolute tablet or a relative mouse? Does it support the boot protocol? (Needs
+  the USB driver's own enumeration messages, USB-6.) No hubs (V7).
 
 ## References
 
@@ -275,5 +281,7 @@ None. Q1–Q3 became D2–D4.
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5, D7).
 - 2026-12-13: Q&A: decided D2–D4 (US layout, hot-plug required, two hub levels).
+- 2026-12-13: Recorded the Parallels probe (V7): an NEC xHCI with two SuperSpeed devices
+  and no hubs. Added SuperSpeed device support (USB-8).
 - 2026-12-13: Added Parallels (D5): ECAM from MCFG, keeping firmware BARs (PCI-5), the
   firmware hand-over (USB-7), absolute pointers (HID-7), and the UEFI-path test (TST-25).
