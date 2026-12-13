@@ -1,0 +1,49 @@
+/*
+ * syscall_abi.h — the contract between the kernel and user programs
+ *
+ * An "ABI" (Application Binary Interface) is an agreement about how two
+ * separately built programs talk to each other: which numbers mean what,
+ * and how structures are laid out in memory. This file is that agreement
+ * between Grazie's kernel and the shell. It's the ONLY kernel header that
+ * user code (user/) may include, and it contains only plain definitions:
+ * no kernel functions or variables.
+ *
+ * In M2 the shell is linked into the kernel and calls the sys_*() functions
+ * directly. From M3 on it's a separate user-mode program and reaches the
+ * kernel with the `svc` instruction, passing these same numbers (PRD 0005).
+ */
+#ifndef KERNEL_SYSCALL_ABI_H
+#define KERNEL_SYSCALL_ABI_H
+
+#include <stdint.h>
+
+/* System-call numbers (PRD 0005, SYS-1 .. SYS-6). */
+#define SYSCALL_EXIT    0
+#define SYSCALL_WRITE   1
+#define SYSCALL_READ    2
+#define SYSCALL_UPTIME  3
+#define SYSCALL_SYSINFO 4
+#define SYSCALL_POWER   5
+
+/* Error codes: system calls return a negative number when they fail. */
+#define ERROR_FAULT   (-1) /* a pointer argument points outside the program's memory */
+#define ERROR_INVALID (-2) /* an argument has an invalid value */
+#define ERROR_NOSYS   (-3) /* no system call with that number exists */
+
+/* Operations for the power system call. */
+#define POWER_OFF    0
+#define POWER_REBOOT 1
+
+/* What the sysinfo system call reports, for the shell's `info` command. */
+struct system_info {
+    uint64_t midr;          /* MIDR_EL1: which CPU model this is */
+    uint64_t timer_hz;      /* system counter frequency (CNTFRQ_EL0) */
+    uint64_t kernel_base;   /* where the kernel image starts in memory */
+    uint64_t kernel_size;   /* memory used by the kernel: code, data and stacks, in bytes */
+    uint64_t user_base;     /* where the user program lives (0 before M3) */
+    uint64_t user_size;     /* size of the user program's memory area */
+    uint32_t caller_el;     /* Exception Level of the program asking */
+    uint32_t kernel_el;     /* Exception Level of the kernel */
+};
+
+#endif /* KERNEL_SYSCALL_ABI_H */

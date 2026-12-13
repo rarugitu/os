@@ -115,11 +115,20 @@ void uart_puts(const char *s)
     }
 }
 
-int uart_getc(void)
+int uart_try_getc(void)
 {
-    while (*uart_register(UART_FR) & UART_FR_RXFE) {
-        /* nothing received yet: keep waiting */
+    if (*uart_register(UART_FR) & UART_FR_RXFE) {
+        return -1; /* receive FIFO empty: nothing to read */
     }
     /* The low 8 bits are the byte; the bits above are error flags we ignore. */
     return (int)(*uart_register(UART_DR) & 0xff);
+}
+
+int uart_getc(void)
+{
+    int c;
+    while ((c = uart_try_getc()) < 0) {
+        /* nothing received yet: keep waiting */
+    }
+    return c;
 }

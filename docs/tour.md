@@ -102,3 +102,65 @@ check that it exits cleanly.
 **What you've seen in M1:** how an ARM CPU starts, exception levels, the
 stack and `.bss`, memory-mapped device registers, a vector table, and a
 firmware call.
+
+---
+
+## Chapter 2 (M2): a shell to talk to
+
+After the banner, `kmain()` no longer powers off. It calls `shell_main()` in
+[`user/shell.c`](../user/shell.c), which never returns:
+
+```
+> help
+help             list commands
+echo ARGS...     print the arguments
+...
+```
+
+### 1. Reading a line is our job
+
+On a normal computer, the terminal driver collects what you type and hands
+the program a finished line. Grazie has no terminal driver, so the shell
+receives **every key as a raw byte** and does it all itself, in `read_line()`:
+
+| You press | The byte | What the shell does |
+|-----------|----------|---------------------|
+| a letter | `'a'` (0x61) | stores it and **echoes** it back, otherwise you'd see nothing |
+| Backspace | `0x7f` (or `0x08`) | forgets the last character and prints `"\b \b"`: back, space, back |
+| Enter | `'\r'` | ends the line |
+| Ctrl-C | `0x03` | throws the line away |
+| an arrow key | `ESC [ A` | three bytes; we read and ignore all of them |
+
+### 2. From a line to a command
+
+`split_into_words()` cuts the line at spaces *in place*: it writes a `'\0'`
+after each word and remembers where each word starts, giving the familiar
+`argc`/`argv` pair. `find_command()` looks the first word up in the table at
+the bottom of [`user/commands.c`](../user/commands.c), and the shell calls
+that command's function.
+
+### 3. Asking the kernel for help
+
+The shell never touches the UART or reads CPU registers itself. It calls a
+few functions declared in [`user/syscalls.h`](../user/syscalls.h):
+`sys_write`, `sys_read`, `sys_uptime`, `sys_info` and `sys_power`. Right now
+they're ordinary functions in [`kernel/syscall.c`](../kernel/syscall.c). That
+seems like an unnecessary detour, but it's deliberate. In the next milestone
+the shell becomes a separate, unprivileged program, and only these five calls
+have to change.
+
+### 4. Some commands worth reading
+
+- **`uptime`** reads the system counter (`CNTPCT_EL0`) and turns ticks into
+  nanoseconds without overflowing 64 bits (see `sys_uptime()`).
+- **`info`** decodes `MIDR_EL1`, the register that says which CPU this is.
+- **`peek 0x40080000`** shows the first bytes of Grazie itself. `d53800a1`
+  is the machine code for `mrs x1, mpidr_el1`, the first instruction in
+  `cpu/boot.S`!
+
+**Try it:** the top of `user/commands.c` walks you through adding your own
+command.
+
+**What you've seen in M2:** polled input, echo and line editing, parsing
+into `argc`/`argv`, a command table, reading system registers, and a narrow
+interface between the shell and the kernel.

@@ -1,0 +1,209 @@
+/*
+ * commands.c — the shell's built-in commands
+ *
+ * Each command is an ordinary C function that receives its words the same
+ * way a C program's main() does: argc is how many there are, argv[0] is the
+ * command name, argv[1] the first argument, and so on. It returns 0 on
+ * success, or 1 after printing an error.
+ *
+ * ---------------------------------------------------------------------------
+ * Exercise: add your own command
+ * ---------------------------------------------------------------------------
+ * Let's add `hello NAME`, which prints "Hello, NAME!".
+ *
+ *  1. Write the function, next to the others below:
+ *
+ *        static int command_hello(int argc, char **argv)
+ *        {
+ *            if (argc != 2) {
+ *                return print_usage(find_command("hello"));
+ *            }
+ *            printf("Hello, %s!\n", argv[1]);
+ *            return 0;
+ *        }
+ *
+ *  2. Add a row to the commands[] table at the bottom of this file:
+ *
+ *        {"hello", "hello NAME", "say hello", command_hello},
+ *
+ *  3. Add a test to tests/shell.txt, so CI checks it from now on:
+ *
+ *        > hello Grazie
+ *        < ^Hello, Grazie!$
+ *
+ *  4. Run `make test`, then `make run` and type `hello` yourself.
+ * ---------------------------------------------------------------------------
+ *
+ * Read next: kernel/syscall.c, the kernel side of the system calls used here.
+ */
+#include <stdint.h>
+
+#include "user/shell.h"
+#include "user/syscalls.h"
+
+#define PEEK_DEFAULT_BYTES 64
+#define PEEK_MAX_BYTES     4096
+#define PEEK_BYTES_PER_ROW 16
+
+#define NANOSECONDS_PER_SECOND      1000000000UL
+#define NANOSECONDS_PER_MILLISECOND 1000000UL
+
+/* MIDR_EL1 (Main ID Register) fields: who designed the CPU, and which model it is. */
+#define MIDR_IMPLEMENTER_SHIFT 24
+#define MIDR_PART_SHIFT        4
+#define MIDR_PART_MASK         0xfff
+#define IMPLEMENTER_ARM        0x41 /* 'A' for Arm Ltd. */
+#define PART_CORTEX_A53        0xd03
+#define PART_CORTEX_A72        0xd08
+#define PART_CORTEX_A76        0xd0b
+
+/* ---------------------------------------------------------------------- */
+
+static int command_help(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    for (int i = 0; i < command_count; i++) {
+        printf("%-16s %s\n", commands[i].usage, commands[i].help); /* SH-20 */
+    }
+    return 0;
+}
+
+static int command_echo(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++) {
+        printf(i > 1 ? " %s" : "%s", argv[i]); /* single spaces between words (SH-21) */
+    }
+    printf("\n");
+    return 0;
+}
+
+static int command_uptime(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    uint64_t ns = sys_uptime();
+    printf("%lu.%03lu s\n", ns / NANOSECONDS_PER_SECOND,
+           (ns % NANOSECONDS_PER_SECOND) / NANOSECONDS_PER_MILLISECOND); /* SH-22 */
+    return 0;
+}
+
+/* Turn the part number from MIDR_EL1 into a CPU name we recognize. */
+static const char *cpu_name(uint64_t midr)
+{
+    if (((midr >> MIDR_IMPLEMENTER_SHIFT) & 0xff) != IMPLEMENTER_ARM) {
+        return "unknown CPU";
+    }
+    switch ((midr >> MIDR_PART_SHIFT) & MIDR_PART_MASK) {
+    case PART_CORTEX_A53: return "Arm Cortex-A53";
+    case PART_CORTEX_A72: return "Arm Cortex-A72";
+    case PART_CORTEX_A76: return "Arm Cortex-A76";
+    default: return "an Arm CPU";
+    }
+}
+
+static int command_info(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct system_info info;
+    if (sys_info(&info) != 0) {
+        printf("info: the kernel refused\n");
+        return 1;
+    }
+    printf("CPU          : %s (MIDR_EL1 %lx)\n", cpu_name(info.midr), info.midr);
+    printf("Timer        : %lu Hz\n", info.timer_hz);
+    printf("Kernel       : EL%u, at %p, %lu KiB of memory\n", info.kernel_el,
+           (void *)info.kernel_base, info.kernel_size / 1024);
+    if (info.user_size != 0) {
+        printf("This shell   : EL%u, user memory at %p, %lu KiB\n", info.caller_el,
+               (void *)info.user_base, info.user_size / 1024);
+    } else {
+        printf("This shell   : EL%u, inside the kernel\n", info.caller_el);
+    }
+    return 0;
+}
+
+/* Print one row of a hexdump: the address, four 32-bit words, then the bytes as text. */
+static void peek_row(uintptr_t address, unsigned int bytes)
+{
+    const volatile uint32_t *words = (const volatile uint32_t *)address;
+    uint32_t row[PEEK_BYTES_PER_ROW / 4];
+
+    printf("%08lx:", (unsigned long)address);
+    for (unsigned int i = 0; i < PEEK_BYTES_PER_ROW / 4; i++) {
+        if (i * 4 < bytes) {
+            row[i] = words[i]; /* read memory one aligned 32-bit word at a time */
+            printf(" %08x", row[i]);
+        } else {
+            printf("         ");
+        }
+    }
+    printf("  ");
+    /* The same bytes as characters; '.' for anything unprintable. ARM is
+     * little-endian: the lowest byte of each word comes first in memory. */
+    for (unsigned int i = 0; i < bytes; i++) {
+        char c = (char)(row[i / 4] >> (8 * (i % 4)));
+        printf("%c", (c >= ' ' && c <= '~') ? c : '.');
+    }
+    printf("\n");
+}
+
+static int command_peek(int argc, char **argv)
+{
+    uint64_t address;
+    uint64_t count = PEEK_DEFAULT_BYTES;
+
+    if (argc < 2 || argc > 3) {
+        return print_usage(find_command("peek"));
+    }
+    if (!parse_number(argv[1], &address) || (argc == 3 && !parse_number(argv[2], &count))) {
+        printf("peek: not a number (use decimal like 64 or hex like 0x40)\n");
+        return 1;
+    }
+    if (address % 4 != 0) {
+        /* With the MMU off, memory is "Device" memory: unaligned reads fault. */
+        printf("peek: ADDR must be a multiple of 4\n");
+        return 1;
+    }
+    if (count == 0 || count > PEEK_MAX_BYTES) {
+        printf("peek: N must be between 1 and %d\n", PEEK_MAX_BYTES);
+        return 1;
+    }
+    for (uint64_t offset = 0; offset < count; offset += PEEK_BYTES_PER_ROW) {
+        uint64_t left = count - offset;
+        peek_row((uintptr_t)(address + offset),
+                 left < PEEK_BYTES_PER_ROW ? (unsigned int)left : PEEK_BYTES_PER_ROW);
+    }
+    return 0;
+}
+
+static int command_reboot(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    sys_power(POWER_REBOOT);
+    printf("reboot: failed\n"); /* only reached if the kernel couldn't do it */
+    return 1;
+}
+
+static int command_poweroff(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    sys_power(POWER_OFF);
+    printf("poweroff: failed\n");
+    return 1;
+}
+
+/* The command table: `help` lists commands in this order. */
+const struct command commands[] = {
+    {"help", "help", "list commands", command_help},
+    {"echo", "echo ARGS...", "print the arguments", command_echo},
+    {"uptime", "uptime", "seconds since boot", command_uptime},
+    {"info", "info", "CPU and system information", command_info},
+    {"peek", "peek ADDR [N]", "hexdump N bytes (default 64) at ADDR", command_peek},
+    {"reboot", "reboot", "restart the machine", command_reboot},
+    {"poweroff", "poweroff", "switch the machine off", command_poweroff},
+};
+const int command_count = sizeof(commands) / sizeof(commands[0]);

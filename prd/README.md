@@ -10,7 +10,7 @@ system written from scratch in C and a little AArch64 assembly.
 | 0000 | [Vision & scope](0000-vision.md)                   | Draft  | —         |
 | 0006 | [Code style, comments & layout](0006-code-style-and-layout.md) | Draft | all |
 | 0001 | [Boot & serial console](0001-boot-and-console.md)  | Implemented | M1   |
-| 0002 | [Interactive shell](0002-shell.md)                 | Draft  | M2        |
+| 0002 | [Interactive shell](0002-shell.md)                 | Implemented | M2   |
 | 0003 | [Build, test & CI](0003-build-test-ci.md)          | Draft  | M1–M3     |
 | 0005 | [Kernel/user isolation](0005-user-mode-isolation.md) | Draft | M3        |
 | 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Draft  | M4        |

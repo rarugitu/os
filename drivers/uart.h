@@ -20,4 +20,7 @@ void uart_puts(const char *s);
 /* Wait until a byte arrives, then return it (0..255). */
 int uart_getc(void);
 
+/* Return a byte if one has already arrived, otherwise -1 without waiting (UART-6). */
+int uart_try_getc(void);
+
 #endif /* DRIVERS_UART_H */
