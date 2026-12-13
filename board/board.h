@@ -1,5 +1,5 @@
 /*
- * board.h — the interface between Grazie and the machine it runs on
+ * board.h — the interface between Heniek and the machine it runs on
  *
  * QEMU's "virt" machine and a Raspberry Pi 4 have the same kind of CPU but
  * different "boards": the UART sits at a different address, RAM starts

@@ -5,7 +5,7 @@
  * memory, and any code can read or write anything. With the MMU on, every
  * access is first looked up in "page tables" that we write. They say, for
  * each piece of memory:
- *   - which physical address it is (Grazie maps every address to itself:
+ *   - which physical address it is (Heniek maps every address to itself:
  *     an "identity map", so turning the MMU on changes no addresses),
  *   - who may use it: the kernel only (EL1), or the user program too (EL0),
  *   - what may be done with it: read, write, execute.
@@ -13,7 +13,7 @@
  * exception, and the kernel decides what to do. That's the whole basis of
  * kernel/user isolation (PRD 0005).
  *
- * Grazie's memory map once the MMU is on:
+ * Heniek's memory map once the MMU is on:
  *
  *   devices     2 MiB blocks     EL1 only, never executable (the UART, ...)
  *   kernel      one 2 MiB block, split into 4 KiB pages:

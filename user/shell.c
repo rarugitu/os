@@ -1,7 +1,7 @@
 /*
- * shell.c — Grazie's interactive shell: read a line, split it, run it
+ * shell.c — Heniek's interactive shell: read a line, split it, run it
  *
- * The shell is the only program Grazie runs. Its whole life is one loop:
+ * The shell is the only program Heniek runs. Its whole life is one loop:
  *
  *     print "> "  ->  read a line  ->  split it into words  ->  run the command
  *

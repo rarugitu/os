@@ -1,5 +1,5 @@
 /*
- * main.c — kmain(), the first C function, and the order in which Grazie starts
+ * main.c — kmain(), the first C function, and the order in which Heniek starts
  *
  * cpu/boot.S has done the minimum needed to run C (a stack, zeroed .bss,
  * EL1, exception vectors) and calls kmain() with the Exception Level we
@@ -31,11 +31,11 @@ unsigned int kernel_boot_el;
 uint64_t kernel_boot_ticks;
 
 /*
- * GRAZIE_VERSION is the git commit we were built from, passed in by the
+ * HENIEK_VERSION is the git commit we were built from, passed in by the
  * Makefile (BLD-4). The fallback is for builds outside a git checkout.
  */
-#ifndef GRAZIE_VERSION
-#define GRAZIE_VERSION "unknown"
+#ifndef HENIEK_VERSION
+#define HENIEK_VERSION "unknown"
 #endif
 
 /*
@@ -84,7 +84,7 @@ void kmain(unsigned int boot_el)
     board_init();
 
     /* The banner: version, the level we run at, and the timer frequency (BOOT-8). */
-    kprintf("Grazie %s (EL%u, timer %lu Hz)\n", GRAZIE_VERSION, current_el(),
+    kprintf("Heniek %s (EL%u, timer %lu Hz)\n", HENIEK_VERSION, current_el(),
             read_sysreg(cntfrq_el0));
     if (boot_el != current_el()) {
         kprintf("(started at EL%u, dropped to EL%u)\n", boot_el, current_el());

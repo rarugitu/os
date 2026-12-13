@@ -11,7 +11,7 @@
  *
  * Everything that touches a system register goes through read_sysreg() and
  * write_sysreg() below, so you can grep for them to find every place where
- * Grazie talks to the CPU directly (PRD 0006 STY-5).
+ * Heniek talks to the CPU directly (PRD 0006 STY-5).
  *
  * Read next: cpu/boot.S, the very first code that runs.
  * Reference: Arm Architecture Reference Manual for A-profile (the "Arm ARM"),
@@ -58,7 +58,7 @@ static inline void dsb_ish(void)
 
 /*
  * Wait For Event: a low-power sleep until "something happens". We use it in
- * loops that halt the CPU forever, so a stopped Grazie doesn't burn 100% of a
+ * loops that halt the CPU forever, so a stopped Heniek doesn't burn 100% of a
  * host core in QEMU.
  */
 static inline void wait_for_event(void)
@@ -92,7 +92,7 @@ static inline unsigned int current_el(void)
 #define ESR_EC_SHIFT 26
 #define ESR_EC_MASK  0x3f
 
-/* Exception Classes Grazie handles specially. */
+/* Exception Classes Heniek handles specially. */
 #define EC_SVC_AARCH64             0x15 /* a system call (`svc`) from 64-bit code */
 #define EC_INSTRUCTION_ABORT_LOWER 0x20 /* EL0 fetched code from a forbidden address */
 #define EC_DATA_ABORT_LOWER        0x24 /* EL0 read or wrote a forbidden address */

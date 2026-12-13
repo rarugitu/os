@@ -1,4 +1,4 @@
-# Makefile — build, run and test Grazie
+# Makefile — build, run and test Heniek
 #
 # Everyday commands:
 #   make            build the kernel for the default board (qemu-virt)
@@ -11,7 +11,7 @@
 #   make image BOARD=rpi4    a disk image for a Pi 4's USB stick or SD card (docs/usb.md)
 #   make usb DISK=/dev/disk4 write that image to a USB stick, with safety checks
 #   make sdcard BOARD=rpi4   the same boot files as a folder, to copy by hand
-#   make parallels  boot Grazie in a Parallels Desktop VM (docs/parallels.md)
+#   make parallels  boot Heniek in a Parallels Desktop VM (docs/parallels.md)
 #   make clean      delete everything that was built
 #
 # Settings you can change on the command line, e.g. `make run BOARD=rpi4`:
@@ -111,7 +111,7 @@ else ifeq ($(BOARD),parallels)
   USER_BASE    := 0x40200000
   BOARD_SRCS   := board/psci.c
   BIN_NAME     := kernel.bin
-  IMAGE_NAME   := grazie.iso
+  IMAGE_NAME   := heniek.iso
   NO_QEMU      := QEMU can't emulate a Parallels VM: use make parallels (docs/parallels.md)
 else
   $(error Unknown BOARD '$(BOARD)'. Known boards: qemu-virt rpi4 parallels)
@@ -135,7 +135,7 @@ CFLAGS += -mgeneral-regs-only -mstrict-align -mno-outline-atomics
 CFLAGS += -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
 # Find headers relative to the repository root: #include "cpu/cpu.h".
 CFLAGS += -I.
-CFLAGS += -DBOARD_HEADER='"board/$(BOARD).h"' -DGRAZIE_VERSION='"$(VERSION)"'
+CFLAGS += -DBOARD_HEADER='"board/$(BOARD).h"' -DHENIEK_VERSION='"$(VERSION)"'
 ifeq ($(TOOLCHAIN),gnu)
   # Stop GCC from turning our memset() loop into a call to memset() itself.
   CFLAGS += -fno-tree-loop-distribute-patterns
@@ -215,7 +215,7 @@ EFI_SRCS := \
 EFI_ELF  := $(BUILD)/efi-loader.elf
 EFI_APP  := $(BUILD)/BOOTAA64.EFI
 ESP_IMG  := $(BUILD)/esp.img
-BOOT_ISO := $(BUILD)/grazie.iso
+BOOT_ISO := $(BUILD)/heniek.iso
 
 # Object files: build/qemu-virt/kernel-side/cpu/boot.o for cpu/boot.S, and
 # build/qemu-virt/user-side/lib/printf.o for the shell's copy of lib/printf.c.
@@ -316,7 +316,7 @@ efi: $(BOOT_ISO)
 # ---------------------------------------------------------------------------
 
 QEMU := qemu-system-aarch64
-# -nic none: no network card (Grazie has no network driver, and QEMU's
+# -nic none: no network card (Heniek has no network driver, and QEMU's
 #            default card needs extra firmware files).
 # -no-reboot: when the guest resets, exit QEMU instead of booting again.
 QEMU_COMMON := $(QEMU_MACHINE) -nic none -no-reboot
@@ -424,7 +424,7 @@ sdcard: boot-files
 # A disk image for a USB stick or SD card (PRD 0008)
 # ---------------------------------------------------------------------------
 
-DISK_IMAGE := $(BUILD)/grazie.img
+DISK_IMAGE := $(BUILD)/heniek.img
 
 # The boot files as one ready-to-write disk: MBR + FAT32. Write it with
 # balenaEtcher, Raspberry Pi Imager, or `make usb` (docs/usb.md).
@@ -449,8 +449,8 @@ image-check: image
 			&& cmp "$$file" $(abspath $(IMAGE_CHECK_DIR))/copy || exit 1; \
 	done
 	@# Building again gives the same bytes (IMG-5).
-	python3 tools/make_disk_image.py --from $(SDCARD_DIR) --out $(IMAGE_CHECK_DIR)/grazie.img
-	cmp $(DISK_IMAGE) $(IMAGE_CHECK_DIR)/grazie.img
+	python3 tools/make_disk_image.py --from $(SDCARD_DIR) --out $(IMAGE_CHECK_DIR)/heniek.img
+	cmp $(DISK_IMAGE) $(IMAGE_CHECK_DIR)/heniek.img
 	@# The kernel from the image boots and passes the Pi tests.
 	mcopy -n -i $(DISK_IMAGE)@@1M ::/kernel8.img $(IMAGE_CHECK_DIR)/kernel8.img
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(IMAGE_CHECK_DIR)/kernel8.img" $(MAIN_CASES)
@@ -462,7 +462,7 @@ RPI4_BUILD := build/rpi4$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
 
 usb:
 	$(MAKE) --no-print-directory BOARD=rpi4 image
-	python3 tools/write_image.py --image $(RPI4_BUILD)/grazie.img \
+	python3 tools/write_image.py --image $(RPI4_BUILD)/heniek.img \
 		$(if $(DISK),--disk $(DISK)) $(if $(FORCE),--force)
 
 # ---------------------------------------------------------------------------
@@ -470,8 +470,8 @@ usb:
 # ---------------------------------------------------------------------------
 
 PARALLELS_BUILD  := build/parallels$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
-PARALLELS_SOCKET ?= /tmp/grazie-serial.sock
-PARALLELS_VM     ?= $(HOME)/Parallels/Grazie.pvm
+PARALLELS_SOCKET ?= /tmp/heniek-serial.sock
+PARALLELS_VM     ?= $(HOME)/Parallels/Heniek.pvm
 
 # Rebuild the boot image in place, start the VM if needed, and connect.
 parallels:
@@ -481,7 +481,7 @@ parallels:
 # Print the one-time VM setup steps, with the real paths filled in.
 parallels-setup:
 	$(MAKE) --no-print-directory BOARD=parallels all
-	@python3 tools/parallels.py setup --iso $(PARALLELS_BUILD)/grazie.iso \
+	@python3 tools/parallels.py setup --iso $(PARALLELS_BUILD)/heniek.iso \
 		--socket $(PARALLELS_SOCKET) --vm "$(PARALLELS_VM)"
 
 # ---------------------------------------------------------------------------

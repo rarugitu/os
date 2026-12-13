@@ -1,7 +1,7 @@
 # config.txt — instructions for the Raspberry Pi 4's firmware
 #
 # `make sdcard` copies this file to build/rpi4/boot/config.txt. The firmware
-# reads it at power-on, before Grazie runs (PRD 0004 RPI-5).
+# reads it at power-on, before Heniek runs (PRD 0004 RPI-5).
 
 # Start the CPU in 64-bit mode and load our kernel image.
 arm_64bit=1

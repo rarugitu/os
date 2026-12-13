@@ -29,7 +29,7 @@
 #include "cpu/exceptions.h"
 
 /* SPSR value for entering the user program: bits [3:0] = 0000 means "EL0
- * using SP_EL0", and bits [9:6] = 1111 keep all interrupts masked (Grazie
+ * using SP_EL0", and bits [9:6] = 1111 keep all interrupts masked (Heniek
  * doesn't use interrupts yet). */
 .equ SPSR_EL0_INTERRUPTS_MASKED, 0x3c0
 

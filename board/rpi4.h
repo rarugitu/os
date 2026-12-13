@@ -8,10 +8,10 @@
  * Only the board headers may contain raw hardware addresses like these
  * (PRD 0006 COM-4).
  *
- * Memory map (the parts Grazie uses):
+ * Memory map (the parts Heniek uses):
  *
  *   0x0000_0000  start of RAM; the firmware's spin table for the parked cores
- *   0x0008_0000  Grazie's kernel image is loaded here by the firmware
+ *   0x0008_0000  Heniek's kernel image is loaded here by the firmware
  *   0x0020_0000  user memory: the shell runs here (2 MiB)
  *   0xFE00_0000  start of the peripherals (24 MiB, up to 0xFF7F_FFFF)
  *   0xFE10_0000    power management: the watchdog, used to reboot
@@ -41,7 +41,7 @@
 #define BOARD_DEVICE_BASE 0xFE000000UL
 #define BOARD_DEVICE_SIZE 0x01800000UL
 
-/* RAM: where it starts, and the part Grazie relies on (every Pi 4 has at
+/* RAM: where it starts, and the part Heniek relies on (every Pi 4 has at
  * least 1 GiB). */
 #define BOARD_RAM_BASE 0x00000000UL
 #define BOARD_RAM_SIZE 0x40000000UL

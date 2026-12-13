@@ -1,7 +1,7 @@
 /*
  * printf.h — formatted output, shared by the kernel and the shell
  *
- * The real printf() lives in a C library, which Grazie doesn't have. This
+ * The real printf() lives in a C library, which Heniek doesn't have. This
  * is a small home-made version. It doesn't know where text should *go*:
  * you pass it a function that outputs one character. The kernel passes one
  * that writes to the UART (kernel/console.c); the shell passes one that

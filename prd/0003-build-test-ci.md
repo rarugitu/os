@@ -93,7 +93,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 - QEMU `-nographic` connects the guest UART to stdio. Disable the monitor (`-monitor none`) or keep it multiplexed. The test runner must not send `Ctrl-A`.
 - QEMU may buffer output, so the runner reads without blocking and matches against the accumulated buffer, not line by line.
 - `-no-reboot` turns a guest reset into a QEMU exit, so `reboot` can be tested too.
-- `-nic none` removes QEMU's default network card, which needs a firmware file (`efi-virtio.rom`) that minimal installs don't have. Grazie has no network driver anyway.
+- `-nic none` removes QEMU's default network card, which needs a firmware file (`efi-virtio.rom`) that minimal installs don't have. Heniek has no network driver anyway.
 - Tests use `-display none -serial stdio -monitor none` instead of `-nographic`, so the runner talks straight to the serial port with no `Ctrl-A` escape handling.
 - Case-file format (see `tests/README.md`): `< REGEX` waits for output, `> TEXT` types a line, `~ TEXT` sends raw bytes with escapes, `= N` expects QEMU to exit with status N.
 

@@ -28,8 +28,8 @@
  *
  *  3. Add a test to tests/shell.txt, so CI checks it from now on:
  *
- *        > hello Grazie
- *        < ^Hello, Grazie!$
+ *        > hello Heniek
+ *        < ^Hello, Heniek!$
  *
  *  4. Run `make test`, then `make run` and type `hello` yourself.
  * ---------------------------------------------------------------------------

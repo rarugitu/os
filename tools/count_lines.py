@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-count_lines.py — count Grazie's code lines for the line budget (`make loc`)
+count_lines.py — count Heniek's code lines for the line budget (`make loc`)
 
 What it does
 ------------
-Grazie has a budget for how many lines of code it may contain (PRD 0000,
+Heniek has a budget for how many lines of code it may contain (PRD 0000,
 *Size budgets*). Only CODE lines count. Comments and blank lines are free, so
 there is never a reason to shorten an explanation to fit the budget (PRD 0006).
 
@@ -35,7 +35,7 @@ import argparse
 import os
 import sys
 
-# The kinds of files that count as Grazie source code.
+# The kinds of files that count as Heniek source code.
 SOURCE_SUFFIXES = (".c", ".h", ".S", ".ld")
 
 # Directories we never look inside when scanning: version-control data and

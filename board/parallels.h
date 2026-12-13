@@ -8,12 +8,12 @@
  * message if they differ (efi/loader.c). Only board headers may contain raw
  * hardware addresses like these (PRD 0006 COM-4).
  *
- * Memory map (the parts Grazie uses):
+ * Memory map (the parts Heniek uses):
  *
  *   0x0201_0000  GICv3 interrupt controller (not used yet)
  *   0x0211_0000  PL011 UART: the serial console (the same chip as QEMU virt)
  *   0x4000_0000  start of RAM, as on QEMU virt
- *   0x4008_0000  Grazie's kernel, copied here by the EFI loader
+ *   0x4008_0000  Heniek's kernel, copied here by the EFI loader
  *   0x4020_0000  user memory: the shell runs here (2 MiB)
  */
 #ifndef BOARD_PARALLELS_H
@@ -30,7 +30,7 @@
 #define BOARD_DEVICE_BASE 0x02000000UL
 #define BOARD_DEVICE_SIZE 0x00200000UL
 
-/* RAM: where it starts, and the part Grazie relies on (the smallest VM
+/* RAM: where it starts, and the part Heniek relies on (the smallest VM
  * Parallels allows is larger than this). */
 #define BOARD_RAM_BASE 0x40000000UL
 #define BOARD_RAM_SIZE 0x08000000UL

@@ -1,5 +1,5 @@
 /*
- * linker.ld — where every part of Grazie goes in memory
+ * linker.ld — where every part of Heniek goes in memory
  *
  * The compiler turns each .c and .S file into an object file containing
  * "sections": .text (machine code), .rodata (read-only data such as
@@ -16,7 +16,7 @@
  *
  *   KERNEL_BASE  .text    code; _start from cpu/boot.S comes first
  *                .rodata  constants and strings (read-only, right after the code)
- *   (next page)  .data    initialized variables (Grazie has almost none)
+ *   (next page)  .data    initialized variables (Heniek has almost none)
  *                .bss     zeroed variables: page tables, panic stack, ...
  *   (next page)  guard    one unused page below the stack (see PRD 0005 MMU-7)
  *                stack    16 KiB kernel stack, growing downwards

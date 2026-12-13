@@ -1,6 +1,6 @@
-# A guided tour of Grazie
+# A guided tour of Heniek
 
-This tour follows Grazie from the moment the machine starts until something
+This tour follows Heniek from the moment the machine starts until something
 appears on your screen. Read it next to the code: every step names the file
 and the function to open. You don't need to know ARM assembly or operating
 systems already; new words are explained when they first appear.
@@ -13,7 +13,7 @@ Each milestone adds a chapter.
 
 ### 1. Someone loads us into memory
 
-Grazie doesn't start itself. On QEMU, the `-kernel` option reads our
+Heniek doesn't start itself. On QEMU, the `-kernel` option reads our
 `kernel.elf` file and copies it into the emulated RAM at address
 `0x4008_0000`. That address is chosen in [`linker.ld`](../linker.ld)
 (`KERNEL_BASE`, passed in by the Makefile). Then QEMU points the CPU at our
@@ -27,13 +27,13 @@ use, and global variables contain whatever happened to be in memory.
 `_start` is written in assembly because C can't run yet. It does seven small things:
 
 1. **Park the other cores.** Each core reads its number from `MPIDR_EL1`.
-   Everyone except core 0 goes to sleep in a `wfe` loop. Grazie uses one core.
+   Everyone except core 0 goes to sleep in a `wfe` loop. Heniek uses one core.
 2. **Get to EL1.** ARM CPUs have privilege levels called *Exception Levels*.
    EL1 is where an operating-system kernel belongs. QEMU starts us there,
    but a Raspberry Pi starts us one level higher, at EL2 (the hypervisor
    level), so `boot.S` configures EL1 and "returns" into it with `eret`. You
    can watch this happen: `make test` boots once with
-   `-M virt,virtualization=on`, which starts at EL2, and Grazie prints
+   `-M virt,virtualization=on`, which starts at EL2, and Heniek prints
    `(started at EL2, dropped to EL1)`.
 3. **Put the CPU into a known state** by writing `SCTLR_EL1`: MMU off, caches off.
 4. **Set up the stack.** C keeps local variables and return addresses on a
@@ -62,7 +62,7 @@ On top of that, [`kernel/console.c`](../kernel/console.c) provides
 [`lib/printf.c`](../lib/printf.c) to the UART. That's how the banner appears:
 
 ```
-Grazie 1a2b3c4 (EL1, timer 62500000 Hz)
+Heniek 1a2b3c4 (EL1, timer 62500000 Hz)
 ```
 
 The timer frequency comes from the `CNTFRQ_EL0` register: the system counter
@@ -72,7 +72,7 @@ ticks 62.5 million times per second on QEMU.
 
 If an instruction fails (it reads an address where nothing exists, or it's
 a breakpoint), the CPU stops and jumps into the *vector table*. That's a
-2 KiB block of code with 16 fixed slots, one for each kind of event. Grazie's
+2 KiB block of code with 16 fixed slots, one for each kind of event. Heniek's
 slots all do the same thing:
 
 1. switch to a separate small *panic stack* (in case the normal stack is
@@ -120,7 +120,7 @@ echo ARGS...     print the arguments
 ### 1. Reading a line is our job
 
 On a normal computer, the terminal driver collects what you type and hands
-the program a finished line. Grazie has no terminal driver, so the shell
+the program a finished line. Heniek has no terminal driver, so the shell
 receives **every key as a raw byte** and does it all itself, in `read_line()`:
 
 | You press | The byte | What the shell does |
@@ -174,7 +174,7 @@ the stack, device registers. One bug in a command could quietly break the
 whole system. In M3 we build walls. The banner now says:
 
 ```
-Grazie ... (EL1, timer 62500000 Hz)
+Heniek ... (EL1, timer 62500000 Hz)
 MMU on: kernel memory is protected from user programs.
 Type 'help' for commands.
 ```
@@ -277,7 +277,7 @@ Makefile changed.
 
 | | QEMU `virt` | Raspberry Pi 4 |
 |---|---|---|
-| Who loads Grazie | QEMU, from `kernel.elf` | the GPU firmware, from `kernel8.img` on the SD card |
+| Who loads Heniek | QEMU, from `kernel.elf` | the GPU firmware, from `kernel8.img` on the SD card |
 | Kernel address | `0x4008_0000` | `0x8_0000` |
 | UART | `0x0900_0000`, 24 MHz clock | `0xFE20_1000`, 48 MHz (set in `config.txt`) |
 | Starts at | EL1 (EL2 with `virtualization=on`) | EL2, so `boot.S` drops to EL1 |
@@ -312,7 +312,7 @@ multiplexing, and why emulators aren't the whole truth.
 
 ## Chapter 5 (M5): starting from UEFI firmware
 
-On QEMU and the Raspberry Pi, something copies Grazie to its address and jumps to
+On QEMU and the Raspberry Pi, something copies Heniek to its address and jumps to
 it. A Parallels Desktop VM works like a modern PC instead: it starts **UEFI
 firmware**, which looks for a program at `\EFI\BOOT\BOOTAA64.EFI` on a disk, runs
 it, and stays in charge of the machine until that program says it's done. So M5
@@ -370,7 +370,7 @@ ExitBootServices, ACPI tables, and cache maintenance when switching the MMU off.
 
 ## Chapter 6 (M6, part 1): what's on a boot disk
 
-`make image BOARD=rpi4` builds `grazie.img`, a whole USB stick in one file. Writing it
+`make image BOARD=rpi4` builds `heniek.img`, a whole USB stick in one file. Writing it
 to a stick copies it byte for byte, so the stick ends up exactly like the file. What's in
 those 64 MiB? Open [`tools/make_disk_image.py`](../tools/make_disk_image.py) alongside.
 
@@ -408,7 +408,7 @@ added long names without breaking older systems.
 boot ROM (in the chip)       → reads the bootloader from the EEPROM on the board
 EEPROM bootloader            → reads the MBR, finds the FAT partition, loads start4.elf
 GPU firmware (start4.elf)    → reads config.txt, loads kernel8.img to 0x80000
-cpu/boot.S                   → Grazie, as in chapter 4
+cpu/boot.S                   → Heniek, as in chapter 4
 ```
 
 Each stage knows only how to find the next one. That chain is what "booting" means on

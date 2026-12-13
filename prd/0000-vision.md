@@ -7,7 +7,7 @@
 
 ## Summary
 
-Grazie is the smallest useful operating system we can write from scratch:
+Heniek is the smallest useful operating system we can write from scratch:
 an AArch64 kernel in freestanding C plus a small amount of assembly. It boots,
 talks over a serial console, and runs an interactive shell. From M3 on, the shell
 runs as an unprivileged **user-space** program (EL0), separated from the kernel
@@ -36,7 +36,7 @@ runs as an unprivileged **user-space** program (EL0), separated from the kernel
 | **Learners (primary)** | People who know basic C but have never written an OS or ARM assembly. They need code they can read from start to finish, with comments that explain the *why*. |
 | The author(s) | A hands-on systems-programming project they fully understand. |
 
-**Grazie is an educational project.** Whenever "smaller" and "easier to
+**Heniek is an educational project.** Whenever "smaller" and "easier to
 understand" conflict, easier to understand wins. 0006 turns this into concrete rules
 for comments, style and directory layout.
 
@@ -148,7 +148,7 @@ free (0006).
 
 | # | Question | Decision | Date |
 |---|----------|----------|------|
-| D1 | Project name | **Grazie** (replaces the working name "tiny-os", which was easy to confuse with TinyOS) | 2026-12-13 |
+| D1 | Project name | **Heniek** (renamed from "Grazie" on 2026-12-13; that name had replaced the working name "tiny-os", which was easy to confuse with TinyOS) | 2026-12-13 |
 | D2 | License | **MIT** (`LICENSE` at the repo root) | 2026-12-13 |
 | D3 | Raspberry Pi model for M4 | **Pi 4B** (see 0004) | 2026-12-13 |
 | D4 | What the size budget counts | **The whole flat image**, `.bss` excluded (see *Size budgets*) | 2026-12-13 |
@@ -163,5 +163,6 @@ None at the moment.
 - 2026-12-13: Added M3 Isolation (0005, kernel/user split). The Raspberry Pi port moves to M4. Added per-milestone size budgets and a security-model section.
 - 2026-12-13: Added M5 Parallels (0007) and its budgets.
 - 2026-12-13: Added M6 "Stick, Screen and USB" (0008–0010) and its budgets.
-- 2026-12-13: Decided D1–D4 (the name is Grazie, MIT license, Pi 4B, budget counts the whole image).
-- 2026-12-13: Grazie is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.
+- 2026-12-13: Renamed the project from Grazie to Heniek (D1).
+- 2026-12-13: Decided D1–D4 (the name is Heniek, MIT license, Pi 4B, budget counts the whole image).
+- 2026-12-13: Heniek is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.

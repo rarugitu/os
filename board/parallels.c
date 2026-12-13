@@ -4,7 +4,7 @@
  * Like QEMU's virt machine, Parallels gives us a PL011 UART and PSCI for
  * powering off and rebooting (board/psci.c), so this file only names the
  * board and starts the UART. What's different about Parallels is how
- * Grazie gets started at all: through UEFI firmware and an EFI loader
+ * Heniek gets started at all: through UEFI firmware and an EFI loader
  * (efi/), not by loading the kernel directly.
  *
  * Read next: efi/loader.c.

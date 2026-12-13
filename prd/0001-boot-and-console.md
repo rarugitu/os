@@ -87,7 +87,7 @@ QEMU loads kernel.elf → jumps to _start (EL1, MMU off)
 
 1. `make run` boots in QEMU and prints, within 1 s:
    ```
-   Grazie <githash> (EL1, timer 62500000 Hz)
+   Heniek <githash> (EL1, timer 62500000 Hz)
    ```
 2. A debug build flag (`make run PANIC_TEST=1`) runs `brk #0` after the banner, and the dump prints `EC=0x3c (BRK)` and the faulting `ELR`.
 3. A debug build (`make run ABORT_TEST=1`) that reads `0x4800_0000` prints a data-abort dump instead of hanging silently. That address is the first one past the end of the 128 MiB of RAM, where nothing is mapped. (`0x0` won't work: it's flash on `virt` and reads fine.)

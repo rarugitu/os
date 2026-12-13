@@ -8,14 +8,14 @@ from there. This script builds that whole disk as one file, so balenaEtcher,
 Raspberry Pi Imager or `dd` can write it in one step (PRD 0008):
 
   sector 0           the MBR: a partition table with one bootable FAT32 partition
-  1 MiB onwards      the FAT32 file system "GRAZIE", holding every file in --from
+  1 MiB onwards      the FAT32 file system "HENIEK", holding every file in --from
 
 It uses only the Python standard library (no mkfs, no hdiutil), so it runs the
 same on a Mac and in CI, and the same input always gives the same bytes
 (fixed dates and volume ID, sorted file names), which makes builds reproducible.
 
 Usage:
-  python3 tools/make_disk_image.py --from build/rpi4/boot --out build/rpi4/grazie.img --zip
+  python3 tools/make_disk_image.py --from build/rpi4/boot --out build/rpi4/heniek.img --zip
 """
 
 import argparse
@@ -38,8 +38,8 @@ FAT_COUNT = 2
 ROOT_CLUSTER = 2
 MEDIA_FIXED_DISK = 0xF8
 END_OF_CHAIN = 0x0FFFFFFF
-VOLUME_ID = 0x47524149         # "GRAI": fixed, so every build is identical
-VOLUME_LABEL = b"GRAZIE     "
+VOLUME_ID = 0x48454E49         # "HENI": fixed, so every build is identical
+VOLUME_LABEL = b"HENIEK     "
 
 # Sectors per FAT: each cluster needs a 4-byte FAT entry, and the FATs themselves
 # take room from the clusters. This is the formula from Microsoft's FAT spec.
@@ -116,7 +116,7 @@ class FatWriter:
         """Write the boot sector, FSInfo and both FATs; return the finished volume."""
         boot = bytearray(SECTOR)
         # Jump instruction, OEM name, then the BIOS Parameter Block (the layout).
-        struct.pack_into("<3s8sHBHBHHBHHHII", boot, 0, b"\xeb\x58\x90", b"GRAZIE  ", SECTOR, 1,
+        struct.pack_into("<3s8sHBHBHHBHHHII", boot, 0, b"\xeb\x58\x90", b"HENIEK  ", SECTOR, 1,
                          RESERVED_SECTORS, FAT_COUNT, 0, 0, MEDIA_FIXED_DISK, 0, 63, 255,
                          PARTITION_START, PARTITION_SECTORS)
         # The FAT32 part: FAT size, root cluster, where FSInfo and the backup are.

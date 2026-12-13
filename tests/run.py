@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-run.py — Grazie's automated test runner (PRD 0003, TST-1 to TST-6)
+run.py — Heniek's automated test runner (PRD 0003, TST-1 to TST-6)
 
 What it does
 ------------
@@ -330,7 +330,7 @@ def print_transcript(path, transcript):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Boot Grazie in QEMU and check its serial output against case files."
+        description="Boot Heniek in QEMU and check its serial output against case files."
     )
     parser.add_argument("--cmd", required=True, help="the full QEMU command line, as one string")
     parser.add_argument("--step-timeout", type=float, default=DEFAULT_STEP_TIMEOUT,

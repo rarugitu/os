@@ -1,4 +1,4 @@
-# efi/ — the EFI loader: how UEFI firmware starts Grazie
+# efi/ — the EFI loader: how UEFI firmware starts Heniek
 
 QEMU and the Raspberry Pi load the kernel straight to its address. Machines with
 **UEFI firmware**, like a Parallels Desktop VM, work differently: the firmware runs an
@@ -18,5 +18,5 @@ so the kernel starts exactly as on every other board (PRD 0007).
 
 How it's built: `make efi` makes `build/<board>/BOOTAA64.EFI`, then
 `tools/make_boot_image.py` puts it on a FAT image and a bootable ISO
-(`build/<board>/grazie.iso`). `make test` boots that ISO under QEMU with edk2 UEFI
+(`build/<board>/heniek.iso`). `make test` boots that ISO under QEMU with edk2 UEFI
 firmware, so the loader is tested even without Parallels.

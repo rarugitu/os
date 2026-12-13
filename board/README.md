@@ -1,6 +1,6 @@
 # board/ — everything that differs between machines
 
-Grazie runs on QEMU's `virt` machine and (from M4) on a Raspberry Pi 4. They
+Heniek runs on QEMU's `virt` machine and (from M4) on a Raspberry Pi 4. They
 have the same kind of CPU but put their devices at different addresses and
 reboot in different ways. All of those differences live here, behind the
 interface in `board.h`, so no other file needs `#ifdef`s for a particular board.
@@ -26,7 +26,7 @@ The Makefile also holds the two numbers per board that the linker needs:
 
 You need a **3.3 V** USB-to-serial adapter (never 5 V), and a USB stick or a microSD card.
 
-1. `make image BOARD=rpi4`, then write `build/rpi4/grazie.img` to the stick or card with
+1. `make image BOARD=rpi4`, then write `build/rpi4/heniek.img` to the stick or card with
    balenaEtcher, Raspberry Pi Imager, or `make usb DISK=/dev/diskN`. See
    [`docs/usb.md`](../docs/usb.md), which also covers the one-time USB-boot setup.
    (`make sdcard BOARD=rpi4` still makes a folder to copy onto a FAT32 card by hand.)

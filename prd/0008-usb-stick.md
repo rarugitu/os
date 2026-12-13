@@ -7,8 +7,8 @@
 
 ## Summary
 
-Make Grazie boot on real hardware from a **USB stick**. `make` builds one ready-to-write
-**disk image** (`grazie.img`). You put it on a stick with a tool you may already have
+Make Heniek boot on real hardware from a **USB stick**. `make` builds one ready-to-write
+**disk image** (`heniek.img`). You put it on a stick with a tool you may already have
 (**balenaEtcher** or **Raspberry Pi Imager**), or with **one command on macOS**. Then you
 plug the stick in and power on.
 
@@ -29,7 +29,7 @@ the files to start.
 
 ## Goals
 
-- **`make image`** builds `build/rpi4/grazie.img`, a raw disk image that boots a
+- **`make image`** builds `build/rpi4/heniek.img`, a raw disk image that boots a
   Raspberry Pi 4 from a USB stick or an SD card.
 - **Existing tools write it without any conversion:** balenaEtcher, Raspberry Pi Imager
   ("Use custom"), or `dd`.
@@ -46,15 +46,15 @@ the files to start.
 
 - **Booting an Apple Silicon Mac itself from the stick.** Macs with Apple chips only start
   operating systems signed by Apple, or ones installed through Apple's boot policy tools
-  (as Asahi Linux does, with its own m1n1 loader). A USB stick can't do that. Grazie on a
+  (as Asahi Linux does, with its own m1n1 loader). A USB stick can't do that. Heniek on a
   Mac stays in Parallels (M5) or QEMU.
 - **The screen and keyboard console.** These are in the same milestone but get their own
   PRDs: [0009](0009-hdmi-console.md) (HDMI) and [0010](0010-usb-input.md) (USB keyboard and
   mouse).
 - **Machines other than the Pi 4** (D2), such as ARM64 PCs with UEFI.
-- **Grazie reading the stick.** The stick only carries the boot files. Grazie still has no
+- **Heniek reading the stick.** The stick only carries the boot files. Heniek still has no
   disk driver.
-- **x86 PCs and Intel Macs.** Grazie is AArch64 only.
+- **x86 PCs and Intel Macs.** Heniek is AArch64 only.
 - **Pi 3 and older.** They boot from USB differently (an OTP bit), and M4 targets the Pi 4B.
 
 ## How a Raspberry Pi 4 boots from USB
@@ -67,7 +67,7 @@ power on
             └─ finds the first FAT partition on the USB stick
                  └─ start4.elf + fixup4.dat (GPU firmware, from the stick)
                       └─ reads config.txt, loads kernel8.img to 0x80000
-                           └─ Grazie (cpu/boot.S), same as from an SD card
+                           └─ Heniek (cpu/boot.S), same as from an SD card
 ```
 
 - Since the EEPROM bootloader release of September 2020, the Pi 4's default boot order
@@ -87,9 +87,9 @@ make image BOARD=rpi4
   ├─ firmware files                 (tools/fetch_firmware.py, SHA-256 checked, cached)
   ├─ config.txt                     (board/rpi4-config.txt)
   └─ tools/make_disk_image.py
-        writes build/rpi4/grazie.img:
+        writes build/rpi4/heniek.img:
           sector 0          MBR partition table, one entry: type 0x0C (FAT32 LBA), bootable
-          1 MiB onwards     FAT32 file system "GRAZIE", holding the files above
+          1 MiB onwards     FAT32 file system "HENIEK", holding the files above
 
 make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
   └─ tools/write_image.py: checks the disk, asks you to confirm, unmounts it,
@@ -111,17 +111,17 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 
 | ID | Priority | Requirement |
 |----|----------|-------------|
-| IMG-1 | P0 | `make image BOARD=rpi4` builds `build/rpi4/grazie.img`: an MBR with one bootable FAT32 (type `0x0C`) partition, starting at 1 MiB, labelled `GRAZIE`. It holds the checked firmware files, `config.txt` and `kernel8.img`. |
+| IMG-1 | P0 | `make image BOARD=rpi4` builds `build/rpi4/heniek.img`: an MBR with one bootable FAT32 (type `0x0C`) partition, starting at 1 MiB, labelled `HENIEK`. It holds the checked firmware files, `config.txt` and `kernel8.img`. |
 | IMG-2 | P0 | The image is written by `tools/make_disk_image.py`, using only the Python standard library. It also works on macOS without Homebrew, apart from the toolchain. |
 | IMG-3 | P0 | The same image boots a Pi 4B from a USB stick (USB 2 or USB 3 port) and from an SD card. |
-| IMG-4 | P1 | `make image` also writes `grazie.img.zip` (Python's `zipfile`): a small download for CI artifacts. Etcher and Raspberry Pi Imager read the `.zip` directly. |
+| IMG-4 | P1 | `make image` also writes `heniek.img.zip` (Python's `zipfile`): a small download for CI artifacts. Etcher and Raspberry Pi Imager read the `.zip` directly. |
 | IMG-5 | P1 | Building twice gives a byte-identical image: fixed timestamps, volume ID and ordering. Then CI artifacts and checksums are reproducible. |
 
 ### Writing it to a stick
 
 | ID | Priority | Requirement |
 |----|----------|-------------|
-| WR-1 | P0 | `docs/usb.md` shows three ways: **balenaEtcher**, **Raspberry Pi Imager** ("Choose OS > Use custom"), and the **macOS one-liner**. All three take `grazie.img` or `grazie.img.zip` as built. |
+| WR-1 | P0 | `docs/usb.md` shows three ways: **balenaEtcher**, **Raspberry Pi Imager** ("Choose OS > Use custom"), and the **macOS one-liner**. All three take `heniek.img` or `heniek.img.zip` as built. |
 | WR-2 | P0 | `make usb DISK=/dev/diskN` (macOS) writes the image through `tools/write_image.py`. It runs `diskutil unmountDisk`, then `sudo dd` to the raw device `/dev/rdiskN` (much faster than `/dev/diskN`), then `sync` and `diskutil eject`. |
 | WR-3 | P0 | **Safety:** `write_image.py` refuses unless `diskutil info` says the disk is a whole disk, external, and removable or ejectable. It also refuses the boot disk and anything larger than 256 GB (`FORCE=1` overrides only the size check). It shows the disk's name and size and asks you to type its identifier to continue. Without `DISK=`, it lists the external disks (`diskutil list external`) and stops. |
 | WR-4 | P1 | On Linux, the same command works with `DISK=/dev/sdX`. It uses `lsblk` for the checks (removable, not mounted as `/`) and `dd ... conv=fsync status=progress`. |
@@ -139,7 +139,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 
 | ID | Priority | Requirement |
 |----|----------|-------------|
-| TST-11 | P0 | CI builds `grazie.img` for both toolchains and checks it with independent tools, not with our own code. `sfdisk --dump` (or Python reading the MBR) checks the partition table, `fsck.vfat -n` checks the file system, and `mtools` lists the files. |
+| TST-11 | P0 | CI builds `heniek.img` for both toolchains and checks it with independent tools, not with our own code. `sfdisk --dump` (or Python reading the MBR) checks the partition table, `fsck.vfat -n` checks the file system, and `mtools` lists the files. |
 | TST-12 | P0 | CI copies `kernel8.img` back out of the image (`mcopy`), checks it's byte-identical to the build, and boots it in QEMU `raspi4b` with the existing Pi test cases. |
 | TST-14 | P1 | `write_image.py`'s safety checks have tests that feed it recorded `diskutil info -plist` outputs (internal disk, a 1 TB external disk, a USB stick) and check that it refuses or accepts correctly. Nothing is written during these tests. |
 
@@ -148,7 +148,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 - On a Mac, after `make image BOARD=rpi4`, any of the three ways in WR-1 writes the
   stick. A Pi 4B with an empty SD slot boots from it to the `>` prompt on the serial
   console, and `make test`'s Pi cases pass when typed by hand.
-- The same `grazie.img` written to an SD card also boots.
+- The same `heniek.img` written to an SD card also boots.
 - `make usb` refuses the Mac's internal disk and a large external disk. With a USB stick, it
   writes and ejects it after you confirm.
 - CI is green: the image's structure and file system pass the checks, and the kernel taken
@@ -182,7 +182,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
   partition at 2048 sectors, 129,024 long. `fsck.vfat -n` finds no problems. Every boot
   file read back with `mcopy` is byte-identical. A second build is byte-identical (IMG-5).
   The `kernel8.img` taken from the image passes the Pi cases under QEMU `raspi4b`. CI runs
-  it on both toolchains and uploads `grazie.img.zip` (about 1.4 MiB).
+  it on both toolchains and uploads `heniek.img.zip` (about 1.4 MiB).
 - **`make usb`** (WR-2 to WR-5) was tested through its unit tests (TST-14, 11 cases: a
   stick, the internal disk, an APFS container, a partition, big disks, on macOS and
   Linux). It wasn't run against a real stick here: no Mac and no USB devices in the

@@ -1,4 +1,4 @@
-# ci.yml — Grazie's continuous integration (CI) on GitHub Actions (PRD 0003, CI-1 to CI-5)
+# ci.yml — Heniek's continuous integration (CI) on GitHub Actions (PRD 0003, CI-1 to CI-5)
 #
 # Every time someone pushes a commit or opens a pull request, GitHub starts a
 # fresh Ubuntu virtual machine, installs the tools, and runs the same `make`
@@ -131,13 +131,13 @@ jobs:
         if: matrix.toolchain == 'llvm'
         uses: actions/upload-artifact@v6
         with:
-          name: grazie-kernel
+          name: heniek-kernel
           path: |
             build/qemu-virt/kernel.elf
             build/qemu-virt/kernel.bin
             build/rpi4/kernel8.img
-            build/rpi4/grazie.img.zip
-            build/parallels/grazie.iso
+            build/rpi4/heniek.img.zip
+            build/parallels/heniek.iso
           if-no-files-found: error
 
   # One summary check called "ci", which the branch rules for `main` require.

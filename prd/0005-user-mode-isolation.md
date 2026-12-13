@@ -7,7 +7,7 @@
 
 ## Summary
 
-Split Grazie into **kernel space** and **user space**. The kernel turns on the
+Split Heniek into **kernel space** and **user space**. The kernel turns on the
 MMU, keeps its own memory unreachable from user mode, and runs the shell as an
 unprivileged **EL0** program. The shell reaches the kernel only through system calls
 (`svc`). If the shell misbehaves (touches kernel memory, runs a privileged

@@ -7,14 +7,14 @@
 
 ## Summary
 
-Let you use a Raspberry Pi 4 running Grazie with just a **USB keyboard** and an HDMI
+Let you use a Raspberry Pi 4 running Heniek with just a **USB keyboard** and an HDMI
 screen: no serial adapter needed. A **USB mouse** moves a pointer on the screen, and a new
 `mouse` shell command shows its position and buttons live (0008 D5).
 
 This is the biggest step since the MMU. On the Pi 4, the USB-A ports aren't connected to
 the main chip. They hang off a **VL805 USB 3 controller** on the Pi's **PCI Express** bus,
 and on the way to the ports there's also a USB 2 **hub** chip. So to read one key press,
-Grazie needs five layers, each a small driver with one job:
+Heniek needs five layers, each a small driver with one job:
 
 ```
 keyboard / mouse          HID "boot protocol": 8-byte key reports, 3-byte mouse reports
@@ -41,7 +41,7 @@ themselves (descriptors), and how a key press becomes a character.
 - CI tests the xHCI, USB, hub and HID code under QEMU `virt` (`qemu-xhci`, `usb-kbd`,
   `usb-mouse`, `usb-hub`), typing through QEMU's monitor. Only the Pi's PCIe bring-up
   needs real hardware.
-- A USB problem never stops the boot: Grazie reports it and carries on.
+- A USB problem never stops the boot: Heniek reports it and carries on.
 
 ## Non-goals
 
@@ -138,7 +138,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-18 | P0 | `tests/run.py` gets a step `! <monitor command>`, which sends a line to the QEMU monitor (`sendkey`, `mouse_move`, `mouse_button`) over a Unix socket. |
 | TST-19 | P0 | `tests/usb.txt` (QEMU `virt` with `qemu-xhci`, `usb-kbd`, `usb-mouse`): checks the boot messages. Types `echo hi` and Enter with `sendkey`, and expects `hi`. Runs `mouse`, moves and clicks with the monitor, and expects the reported changes. |
 | TST-20 | P0 | `tests/usb_hub.txt`: the same keyboard behind `usb-hub` nested three deep under QEMU: one hub standing in for the Pi's built-in hub, plus the two levels below it (D4). |
-| TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Grazie prints the attach and detach messages, and typing works on the new keyboard. |
+| TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Heniek prints the attach and detach messages, and typing works on the new keyboard. |
 | TST-21 | P1 | `tests/usb_none.txt`: `qemu-xhci` with no devices, and also no controller at all. The shell works over serial, and the messages say so. |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
@@ -163,12 +163,12 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
   about 2,400 lines, which together with 0009's ~450 fits 5,500.
 - **T2, no copying from GPL code:** the Linux drivers (`pcie-brcmstb.c`, `xhci-*`), and
   Circle's bare-metal Pi 4 USB stack, are good references for register sequences. But
-  they're GPL, so Grazie's MIT code is written from the specs and our own reading, not
+  they're GPL, so Heniek's MIT code is written from the specs and our own reading, not
   copied. Every magic number gets a comment naming its source.
 - **T3, DMA addresses:** with the inbound window mapping PCI address 0 to RAM address 0, the
-  addresses the controller uses are the same as Grazie's physical addresses (V2). QEMU
+  addresses the controller uses are the same as Heniek's physical addresses (V2). QEMU
   `virt` is identity-mapped.
-- **T4, page tables:** the Pi's outbound window at `0x6_0000_0000` is above 4 GiB. Grazie's
+- **T4, page tables:** the Pi's outbound window at `0x6_0000_0000` is above 4 GiB. Heniek's
   39-bit address space covers it with one extra 2 MiB device block. On QEMU, the window sits
   in the existing low device area, which gets wider.
 - **T5, QEMU monitor:** tests currently run QEMU with `-monitor none`. USB and screen tests

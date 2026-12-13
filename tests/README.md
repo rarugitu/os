@@ -1,6 +1,6 @@
 # tests/ — automated boot and shell tests
 
-`make test` boots Grazie in QEMU, types into its serial console and checks the
+`make test` boots Heniek in QEMU, types into its serial console and checks the
 replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 
 - `run.py` is the test runner (Python 3, standard library only). It starts a fresh QEMU

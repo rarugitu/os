@@ -5,7 +5,7 @@
  * Where does the shell come from? It's built as a separate program
  * (build/<board>/user.elf, linked at the user memory address by
  * user/user.ld), turned into raw bytes (user.bin), and those bytes are
- * glued into the kernel image by kernel/user_image.S. So when Grazie
+ * glued into the kernel image by kernel/user_image.S. So when Heniek
  * boots, the shell is already in memory, just not in the right place.
  *
  * Starting it (USR-3):
