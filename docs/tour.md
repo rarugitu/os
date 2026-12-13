@@ -496,10 +496,10 @@ our shell there are four layers, each a driver with one job
 ([`drivers/README.md`](../drivers/README.md) lists them in reading order):
 
 ```
-hid.c     "key 0x0b went down"       → 'h'
-usb.c     "who are you?" (descriptors), "send me your reports"
-xhci.c    rings of 16-byte requests in memory, shared with the controller
-pci.c     where the controller is, and switching it on
+hid.rs    "key 0x0b went down"       → 'h'
+usb.rs    "who are you?" (descriptors), "send me your reports"
+xhci.rs   rings of 16-byte requests in memory, shared with the controller
+pci.rs    where the controller is, and switching it on
 ```
 
 ### 1. PCI Express: finding the controller
@@ -507,11 +507,11 @@ pci.c     where the controller is, and switching it on
 Every PCI device has a small **configuration space**: who made it, what kind of device
 it is (a class code: `0x0c0330` is a USB 3 controller), and where its registers should
 appear in memory (**BAR0**, a "base address register"). With **ECAM** that space is plain
-memory, one 4 KiB page per device, so [`drivers/pci.c`](../drivers/pci.c) just reads
+memory, one 4 KiB page per device, so [`drivers/pci.rs`](../drivers/pci.rs) just reads
 pages until it finds the right class. UEFI firmware has already given the BAR an address;
 without firmware, we pick one ourselves.
 
-On the Pi 4 nobody has even switched PCIe on. [`board/rpi4-pcie.c`](../board/rpi4-pcie.c)
+On the Pi 4 nobody has even switched PCIe on. [`board/rpi4_pcie.rs`](../board/rpi4_pcie.rs)
 does it: reset the link, tell the controller how addresses translate in both directions
 (the CPU's `0x6_0000_0000` is PCIe's `0xC000_0000`, and PCIe's view of RAM is RAM's own),
 wait for the link to come up, and ask the GPU firmware to load the USB chip's own firmware.
@@ -533,7 +533,7 @@ the CPU and the controller always see the same bytes.
 ### 3. USB: a device introduces itself
 
 When something is plugged in, the controller reports a **port** change. Then
-[`drivers/usb.c`](../drivers/usb.c) **enumerates** the device: reset the port, get a
+[`drivers/usb.rs`](../drivers/usb.rs) **enumerates** the device: reset the port, get a
 **slot** (the controller's record of it), give it an address, and ask for its
 **descriptors**, small records saying what it is and what it can do. A keyboard says
 "I'm a HID device (class 3), and I speak the simple **boot protocol**". We then ask its
@@ -555,7 +555,7 @@ there (`tests/usb_hub.txt` nests QEMU's hubs three deep).
 
 A boot keyboard's report is 8 bytes: which modifier keys are down, then up to six keys
 being held, as **usage numbers** (`0x04` is A, `0x28` Enter). They name keys, not
-letters: the US layout table in [`drivers/hid.c`](../drivers/hid.c) turns them into
+letters: the US layout table in [`drivers/hid.rs`](../drivers/hid.rs) turns them into
 characters. A key was *just pressed* if it's in this report but wasn't in the last one.
 
 Mice report how far they moved; tablets (Parallels' and QEMU's pointer) report where the
