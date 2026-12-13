@@ -1,0 +1,29 @@
+# efi_usb_reboot.txt — USB still works after a reboot (PRD 0010 TST-27)
+#
+# Booted like efi_usb.txt, but QEMU restarts the machine on `reboot` instead
+# of exiting. The firmware then takes the controller back from Heniek, uses
+# it, and Heniek takes it again: the tablet and the keyboard must work both
+# times. (In Parallels the tablet once went quiet after a reboot.)
+< ^usb: tablet on port \d+$
+< ^> $
+> mouse
+< ^x=512 y=384 buttons=---$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "abs", "data": {"axis": "x", "value": 8192}}, {"type": "abs", "data": {"axis": "y", "value": 8192}}]}}
+< ^x=256 y=192 buttons=---$
+~ q
+< ^> $
+> reboot
+< ^Heniek EFI loader: starting Heniek\.$
+< ^usb: tablet on port \d+$
+< ^> $
+> mouse
+< ^x=\d+ y=\d+ buttons=---$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "abs", "data": {"axis": "x", "value": 8192}}, {"type": "abs", "data": {"axis": "y", "value": 24576}}]}}
+< ^x=256 y=576 buttons=---$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "abs", "data": {"axis": "x", "value": 24576}}, {"type": "abs", "data": {"axis": "y", "value": 24576}}]}}
+< ^x=768 y=576 buttons=---$
+# a key typed on the USB keyboard stops `mouse`: the keyboard works too
+! sendkey q
+< ^> $
+> poweroff
+= 0

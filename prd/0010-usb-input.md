@@ -136,6 +136,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 2 (via hub 1)`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
 
 | USB-7 | P0 | **Taking the controller from the firmware:** UEFI firmware uses the xHCI controller itself (for its own keyboard). Before resetting it, the driver follows the "USB legacy support" capability: it sets "OS owned" and waits (with a timeout) until the firmware clears "BIOS owned" (xHCI 1.2, section 4.22.1). This is needed on every UEFI machine, harmless elsewhere. |
+| USB-9 | P0 | **Failed reports** (added after the first Parallels run): a report that ends in an error prints `usb: tablet on port 1: a report failed (code N)` with the controller's completion code, and the endpoint is restarted (Reset or Stop Endpoint, then Set TR Dequeue Pointer). After three failures in a row the device is given up on, with a message. Before, the device went quiet without a word. |
 | USB-8 | P0 | **SuperSpeed devices** (Parallels' keyboard and mouse): a port reporting speed 4 gets a slot context with that speed and route string 0; endpoint 0's maximum packet size is 512 bytes (the device descriptor's `bMaxPacketSize0` is an exponent, 9, for SuperSpeed); the configuration descriptor's SuperSpeed endpoint companion descriptors are skipped correctly, and their `bMaxBurst` goes into the endpoint context. QEMU's keyboard and tablet are only high speed, so CI enumerates a SuperSpeed `usb-storage` device instead: it must be identified and reported as unsupported, which exercises the whole SuperSpeed path (TST-25). |
 
 ### Keyboard and mouse
@@ -160,6 +161,8 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Heniek prints the attach and detach messages, and typing works on the new keyboard. |
 | TST-21 | P1 | `tests/usb_none.txt`: `qemu-xhci` with no devices, and also no controller at all. The shell works over serial, and the messages say so. |
 | TST-25 | P0 | The UEFI path: `tests/efi_usb.txt` under QEMU `virt` + edk2 + `qemu-xhci` + `usb-kbd` + `usb-tablet`, booted through the EFI loader. Checks the firmware hand-over (USB-7), the ECAM address from the boot info record (PCI-5), typing with `sendkey`, and the absolute pointer (HID-7) with `mouse_move`. A SuperSpeed `-device usb-storage` on the same controller checks USB-8. |
+| TST-26 | P0 | A `KERNEL_TEST=lostreport` build pretends the third report failed: `tests/usb_lostreport.txt` checks the message and that the mouse keeps moving (USB-9). |
+| TST-27 | P0 | `tests/efi_usb_reboot.txt`: the UEFI path again, with `reboot` restarting the machine: the tablet and keyboard work before and after, after the firmware has taken the controller back from Heniek. |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
 ## Acceptance criteria
@@ -237,6 +240,11 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   Without a controller: `usb: no USB controller (none on the PCI bus)`. Unplugging prints
   `usb: keyboard removed from port 5`. A message that arrives while the shell waits for
   input starts on a new line (`console_start_line()`).
+- **Port reset:** every port is reset before its device is enumerated, even a USB 3 port
+  that already enabled itself (that's what Linux does too). The reset also resets the
+  device, which may still be configured from before a reboot: after the first Parallels
+  run, the tablet stopped after one report following a `reboot`. QEMU didn't show that,
+  so the fix (with USB-9's messages, should it come back) is checked in Parallels (V8).
 - **Hot-plug (USB-5):** port events set a bit per port; `usb_poll()` handles them. A port
   whose "connect status changed" bit is set while in use is detached first, so a quick
   unplug and re-plug is seen as both.
@@ -338,3 +346,6 @@ None. Q1–Q3 became D2–D4.
   firmware hand-over (USB-7), absolute pointers (HID-7), and the UEFI-path test (TST-25).
 - 2026-12-13: Part A implemented for Parallels and QEMU (see "Implementation notes"); the
   pointer is a pointing hand (D6). The Pi's PCIe and hubs are part B.
+- 2026-12-13: First Parallels run: typing and the pointer work, but after a `reboot` the
+  tablet stopped after one report. Ports are now always reset, failed reports are reported
+  and recovered (USB-9), with new tests TST-26 and TST-27.
