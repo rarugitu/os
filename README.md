@@ -8,10 +8,11 @@ console, and runs a small interactive shell. Along the way it shows the core ide
 of an operating system, from the first instruction after power-on to a protected
 user-mode program that makes system calls, in a codebase you can read in one sitting.
 
-> **Status:** all four milestones are implemented. Grazie boots on QEMU, turns on the
+> **Status:** milestones M1–M5 are implemented. Grazie boots on QEMU, turns on the
 > MMU, and runs its shell as an unprivileged user program that reaches the kernel only
-> through system calls. The same code builds for the Raspberry Pi 4 and passes its tests
-> in QEMU's emulated Pi 4; a check on real Pi hardware is still to do (M4).
+> through system calls. The same code builds for the Raspberry Pi 4 and for a Parallels
+> Desktop VM (started by UEFI through a small EFI loader). Still to do: checks on a real
+> Pi (M4) and in a real Parallels VM (M5); both pass their tests under QEMU.
 
 ## Why Grazie?
 
@@ -65,6 +66,7 @@ and compare it with the next.
 | **M2: Shell** | An interactive shell with line editing and built-in commands | Polled I/O, parsing, a command table, reading system registers (timer, CPU ID) |
 | **M3: Isolation** | The MMU is on, and the shell runs as an unprivileged user program that talks to the kernel through system calls | Page tables, memory protection, EL0 vs EL1, `svc`/`eret`, checking user pointers |
 | **M4: Metal** | The same OS boots on a real Raspberry Pi 4B | Board abstraction, real hardware clocks and caches, SD-card boot |
+| **M5: Parallels** | After a one-time setup, one command boots Grazie in a Parallels Desktop VM on a Mac | UEFI firmware, EFI applications (PE/COFF), boot services, ACPI tables |
 
 ## Design at a glance
 
@@ -87,11 +89,12 @@ The folders are deliberately shallow (one level deep), so nothing is hard to fin
 
 ```
 cpu/       code that talks directly to the CPU: boot, exceptions, MMU, user mode
-board/     everything that differs between QEMU and the Raspberry Pi
+board/     everything that differs between machines: QEMU, Raspberry Pi, Parallels
 drivers/   device drivers (the UART serial port)
 kernel/    the kernel's own logic: startup order, system calls, loading the shell
 lib/       small helpers shared by kernel and shell (printf, string functions)
 user/      the shell, which runs as a user program
+efi/       the EFI loader: how UEFI firmware (e.g. in Parallels) starts Grazie
 tests/     automated boot and shell tests
 tools/     helper scripts
 docs/      guided tour and diagrams
@@ -114,7 +117,8 @@ New to the code? Read these files in this order. The guided tour in
 9. [`kernel/user_loader.c`](kernel/user_loader.c) and [`cpu/usermode.S`](cpu/usermode.S): starting the shell at EL0
 10. [`user/shell.c`](user/shell.c) and [`user/commands.c`](user/commands.c): the shell
 11. [`user/syscalls.S`](user/syscalls.S), [`kernel/syscall.c`](kernel/syscall.c) and [`kernel/uaccess.c`](kernel/uaccess.c): system calls, from both sides
-12. [`Makefile`](Makefile): how it's all built and tested
+12. [`efi/loader.c`](efi/loader.c) and [`efi/handoff.S`](efi/handoff.S): starting Grazie from UEFI firmware
+13. [`Makefile`](Makefile): how it's all built and tested
 
 ## Building and running
 
@@ -137,6 +141,9 @@ For the Raspberry Pi 4, add `BOARD=rpi4`: `make run BOARD=rpi4` boots QEMU's emu
 Pi 4, and `make sdcard BOARD=rpi4` prepares an SD card for a real one (see
 [`board/README.md`](board/README.md) for the wiring).
 
+On a Mac with Parallels Desktop: `make parallels-setup` once, then `make parallels`
+(see [`docs/parallels.md`](docs/parallels.md)).
+
 ## Design documents
 
 Everything above is specified in [`prd/`](prd/README.md):
@@ -147,6 +154,7 @@ Everything above is specified in [`prd/`](prd/README.md):
 - [0002 — Interactive shell](prd/0002-shell.md) (M2)
 - [0003 — Build, test & CI](prd/0003-build-test-ci.md) (M1–M3)
 - [0005 — Kernel/user isolation](prd/0005-user-mode-isolation.md) (M3)
+- [0007 — Running under Parallels Desktop](prd/0007-parallels.md) (M5)
 - [0004 — Raspberry Pi port](prd/0004-raspberry-pi.md) (M4)
 
 ## License

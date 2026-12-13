@@ -9,14 +9,16 @@
 #   make loc        count lines of code against the line budget
 #   make lint       check the educational conventions (PRD 0006)
 #   make sdcard BOARD=rpi4   a bootable SD-card folder for a Raspberry Pi 4
+#   make parallels  boot Grazie in a Parallels Desktop VM (docs/parallels.md)
 #   make clean      delete everything that was built
 #
 # Settings you can change on the command line, e.g. `make run BOARD=rpi4`:
-#   BOARD=qemu-virt|rpi4      which machine to build for
+#   BOARD=qemu-virt|rpi4|parallels  which machine to build for
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
+#   LOADER_DEBUG=1            the EFI loader prints the free memory ranges
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -28,7 +30,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M4
+MILESTONE := M5
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -43,10 +45,15 @@ ifeq ($(MILESTONE),M1)
 else ifeq ($(MILESTONE),M2)
   SIZE_BUDGET := 16384
   LINE_BUDGET := 1500
-else
+else ifneq ($(filter M3 M4,$(MILESTONE)),)
   SIZE_BUDGET := 24576
   LINE_BUDGET := 2000
+else
+  SIZE_BUDGET := 24576
+  LINE_BUDGET := 2400
 endif
+# The EFI loader (PRD 0007), not counting the kernel it carries.
+LOADER_BUDGET := 4096
 
 # ---------------------------------------------------------------------------
 # Toolchain: which compiler, linker and helpers to use (BLD-1)
@@ -80,7 +87,7 @@ endif
 ifeq ($(BOARD),qemu-virt)
   KERNEL_BASE  := 0x40080000
   USER_BASE    := 0x40200000
-  BOARD_SRCS   :=
+  BOARD_SRCS   := board/psci.c
   BIN_NAME     := kernel.bin
   IMAGE_NAME   := kernel.elf
   QEMU_MACHINE := -M virt -cpu cortex-a72 -smp 1 -m 128M
@@ -92,8 +99,17 @@ else ifeq ($(BOARD),rpi4)
   BIN_NAME     := kernel8.img
   IMAGE_NAME   := kernel8.img
   QEMU_MACHINE := -M raspi4b
+else ifeq ($(BOARD),parallels)
+  # Started by UEFI through the EFI loader (efi/), which copies the kernel to
+  # KERNEL_BASE. RAM starts at 1 GiB as on QEMU virt, so the addresses match.
+  KERNEL_BASE  := 0x40080000
+  USER_BASE    := 0x40200000
+  BOARD_SRCS   := board/psci.c
+  BIN_NAME     := kernel.bin
+  IMAGE_NAME   := grazie.iso
+  NO_QEMU      := QEMU can't emulate a Parallels VM: use make parallels (docs/parallels.md)
 else
-  $(error Unknown BOARD '$(BOARD)'. Known boards: qemu-virt rpi4)
+  $(error Unknown BOARD '$(BOARD)'. Known boards: qemu-virt rpi4 parallels)
 endif
 
 # ---------------------------------------------------------------------------
@@ -183,18 +199,32 @@ QEMU_IMAGE := $(BUILD)/$(IMAGE_NAME)
 USER_ELF := $(BUILD)/user.elf
 USER_BIN := $(BUILD)/user.bin
 
+# The EFI loader (PRD 0007): a UEFI program that carries the kernel. Built
+# for boards started by UEFI (parallels), and for qemu-virt to test it.
+EFI_SRCS := \
+	efi/header.S \
+	efi/loader.c \
+	efi/handoff.S \
+	lib/printf.c \
+	lib/string.c
+EFI_ELF  := $(BUILD)/efi-loader.elf
+EFI_APP  := $(BUILD)/BOOTAA64.EFI
+ESP_IMG  := $(BUILD)/esp.img
+BOOT_ISO := $(BUILD)/grazie.iso
+
 # Object files: build/qemu-virt/kernel-side/cpu/boot.o for cpu/boot.S, and
 # build/qemu-virt/user-side/lib/printf.o for the shell's copy of lib/printf.c.
 KERNEL_OBJS := $(patsubst %,$(BUILD)/kernel-side/%.o,$(basename $(KERNEL_SRCS)))
 USER_OBJS   := $(patsubst %,$(BUILD)/user-side/%.o,$(basename $(USER_SRCS)))
+EFI_OBJS    := $(patsubst %,$(BUILD)/efi-side/%.o,$(basename $(EFI_SRCS)))
 
 # ---------------------------------------------------------------------------
 # Build rules
 # ---------------------------------------------------------------------------
 
-.PHONY: all run gdb test size loc lint clean sdcard
+.PHONY: all run gdb test size loc lint clean sdcard efi parallels parallels-setup
 
-all: $(ELF) $(BIN)
+all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 
 # Compile one C file. -MMD writes a .d file listing the headers it used, so
 # changing a header rebuilds everything that includes it. Kernel and shell
@@ -215,6 +245,18 @@ $(BUILD)/kernel-side/%.o: %.S Makefile
 $(BUILD)/user-side/%.o: %.S Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
+
+# The EFI loader's files also need the kernel's and the shell's addresses.
+EFI_CFLAGS := $(CFLAGS) -DKERNEL_BASE_ADDRESS=$(KERNEL_BASE)UL -DUSER_BASE_ADDRESS=$(USER_BASE)UL \
+              $(if $(LOADER_DEBUG),-DLOADER_DEBUG)
+
+$(BUILD)/efi-side/%.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(EFI_CFLAGS) -MMD -c $< -o $@
+
+$(BUILD)/efi-side/%.o: %.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(EFI_CFLAGS) -MMD -c $< -o $@
 
 # Step 1: link the shell on its own. If it calls a kernel function, this
 # fails with "undefined reference": user code can't reach the kernel (BLD-5).
@@ -241,7 +283,28 @@ $(ELF): $(KERNEL_OBJS) linker.ld
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@
 
--include $(KERNEL_OBJS:.o=.d) $(USER_OBJS:.o=.d)
+# ---- The EFI loader and boot images (PRD 0007) ----
+
+# The loader embeds the flat kernel binary, as the kernel embeds the shell.
+$(BUILD)/efi-side/efi/kernel_image.o: efi/kernel_image.S $(BIN)
+	@mkdir -p $(dir $@)
+	$(CC) $(EFI_CFLAGS) -DKERNEL_IMAGE_PATH='"$(BIN)"' -MMD -c $< -o $@
+
+$(EFI_ELF): $(EFI_OBJS) $(BUILD)/efi-side/efi/kernel_image.o efi/efi.ld
+	$(LD) $(LDFLAGS_COMMON) $(LDFLAGS_USER_EXTRA) -T efi/efi.ld \
+		$(EFI_OBJS) $(BUILD)/efi-side/efi/kernel_image.o -o $@
+
+# The PE/COFF header is already inside (efi/header.S): just strip the ELF.
+$(EFI_APP): $(EFI_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+# A FAT image and a bootable ISO with \EFI\BOOT\BOOTAA64.EFI on them.
+$(BOOT_ISO): $(EFI_APP) tools/make_boot_image.py
+	python3 tools/make_boot_image.py --efi $(EFI_APP) --fat $(ESP_IMG) --iso $(BOOT_ISO)
+
+efi: $(BOOT_ISO)
+
+-include $(KERNEL_OBJS:.o=.d) $(USER_OBJS:.o=.d) $(EFI_OBJS:.o=.d)
 
 # ---------------------------------------------------------------------------
 # Running and debugging
@@ -255,10 +318,12 @@ QEMU_COMMON := $(QEMU_MACHINE) -nic none -no-reboot
 
 # Interactive: the serial console is your terminal. Ctrl-A then x quits.
 run: all
+	$(if $(NO_QEMU),$(error $(NO_QEMU)))
 	$(QEMU) $(QEMU_COMMON) -nographic -kernel $(QEMU_IMAGE)
 
 # Start paused (-S) with a GDB server on port 1234 (-s).
 gdb: all
+	$(if $(NO_QEMU),$(error $(NO_QEMU)))
 	@echo "In another terminal run:"
 	@echo "  gdb-multiarch $(ELF) -ex 'target remote :1234' -ex 'break kmain' -ex continue"
 	$(QEMU) $(QEMU_COMMON) -nographic -s -S -kernel $(QEMU_IMAGE)
@@ -280,6 +345,23 @@ else
   MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt
 endif
 
+# UEFI firmware for QEMU (edk2), to test the EFI loader (PRD 0007 TST-10):
+# Debian/Ubuntu package qemu-efi-aarch64, or Homebrew's qemu on a Mac.
+EDK2_FIRMWARE ?= $(firstword $(wildcard /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+	/opt/homebrew/share/qemu/edk2-aarch64-code.fd /usr/local/share/qemu/edk2-aarch64-code.fd))
+# QEMU with UEFI firmware, booting our ISO from a virtual CD drive. Booting
+# through the firmware takes longer, so these tests get more time per step.
+EFI_QEMU = $(QEMU) $(1) -cpu cortex-a72 -smp 1 -m 256M -nic none -no-reboot -display none \
+	-serial stdio -monitor none -bios $(EDK2_FIRMWARE) -device virtio-scsi-pci \
+	-drive if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$(BOOT_ISO) -device scsi-cd,drive=cd
+EFI_TIMEOUTS := --step-timeout 60 --file-timeout 120
+
+ifeq ($(BOARD),parallels)
+# A Parallels VM can't be started by QEMU: talk to the real VM instead (HOST-5).
+test: all
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "python3 tools/parallels.py run --stdio \
+		--vm $(PARALLELS_VM) --socket $(PARALLELS_SOCKET)" tests/boot.txt tests/isolation.txt
+else
 test: all
 	$(MAKE) --no-print-directory KERNEL_TEST=brk all
 	$(MAKE) --no-print-directory KERNEL_TEST=abort all
@@ -293,6 +375,17 @@ test: all
 ifeq ($(BOARD),qemu-virt)
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
+	@# The same kernel again, started by UEFI firmware through the EFI loader,
+	@# with the firmware at EL1 and at EL2 (PRD 0007 TST-10).
+ifneq ($(EDK2_FIRMWARE),)
+	$(MAKE) --no-print-directory efi
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt)" tests/efi.txt
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt$(,)virtualization=on)" tests/boot_el2.txt
+else
+	@echo "NOTE: no UEFI firmware for QEMU found, so the EFI loader tests were skipped."
+	@echo "      Install qemu-efi-aarch64 (Debian/Ubuntu) or set EDK2_FIRMWARE=<path>."
+endif
+endif
 endif
 
 # A comma, for use inside $(subst ...) where a literal comma would split arguments.
@@ -317,6 +410,25 @@ endif
 	@echo "Done: copy everything in $(SDCARD_DIR)/ onto a FAT32 SD card."
 
 # ---------------------------------------------------------------------------
+# Parallels Desktop (PRD 0007): `make parallels` from any board setting
+# ---------------------------------------------------------------------------
+
+PARALLELS_BUILD  := build/parallels$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
+PARALLELS_SOCKET ?= /tmp/grazie-serial.sock
+PARALLELS_VM     ?= $(HOME)/Parallels/Grazie.pvm
+
+# Rebuild the boot image in place, start the VM if needed, and connect.
+parallels:
+	$(MAKE) --no-print-directory BOARD=parallels all
+	python3 tools/parallels.py run --vm "$(PARALLELS_VM)" --socket $(PARALLELS_SOCKET)
+
+# Print the one-time VM setup steps, with the real paths filled in.
+parallels-setup:
+	$(MAKE) --no-print-directory BOARD=parallels all
+	@python3 tools/parallels.py setup --iso $(PARALLELS_BUILD)/grazie.iso \
+		--socket $(PARALLELS_SOCKET) --vm "$(PARALLELS_VM)"
+
+# ---------------------------------------------------------------------------
 # Budgets and conventions
 # ---------------------------------------------------------------------------
 
@@ -325,8 +437,14 @@ size: all
 	@bytes=$$(wc -c < $(BIN)); \
 	echo "$(BIN_NAME): $$bytes bytes (budget for $(MILESTONE): $(SIZE_BUDGET))"; \
 	if [ $$bytes -gt $(SIZE_BUDGET) ]; then echo "OVER BUDGET"; exit 1; fi
+ifeq ($(BOARD),parallels)
+	@# The loader's own code and data: text + data of its objects, without the kernel.
+	@bytes=$$($(SIZE) -t $(EFI_OBJS) | tail -1 | awk '{print $$1 + $$2}'); \
+	echo "EFI loader: $$bytes bytes without the kernel (budget: $(LOADER_BUDGET))"; \
+	if [ $$bytes -gt $(LOADER_BUDGET) ]; then echo "OVER BUDGET"; exit 1; fi
+endif
 
-CODE_PATHS := $(wildcard cpu board drivers kernel lib user) linker.ld
+CODE_PATHS := $(wildcard cpu board drivers kernel lib user efi) linker.ld
 
 loc:
 	python3 tools/count_lines.py --max $(LINE_BUDGET) $(CODE_PATHS)
