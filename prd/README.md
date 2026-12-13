@@ -16,7 +16,7 @@ system written from scratch in C and a little AArch64 assembly.
 | 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Implemented (hardware check pending) | M4 |
 | 0007 | [Running under Parallels Desktop](0007-parallels.md) | Implemented, verified in Parallels | M5 |
 | 0008 | [Booting from a USB stick](0008-usb-stick.md) | Implemented (real Pi check pending) | M6 |
-| 0009 | [A console on the screen: HDMI on the Pi, the window in Parallels](0009-hdmi-console.md) | Implemented (real Pi and Parallels window checks pending) | M6 |
+| 0009 | [A console on the screen: HDMI on the Pi, the window in Parallels](0009-hdmi-console.md) | Implemented, verified in Parallels (real Pi check pending) | M6 |
 | 0010 | [USB keyboard and mouse](0010-usb-input.md) | Part A implemented (Parallels, QEMU); the Pi's PCIe and hubs to do | M6 |
 
 The table is ordered by milestone. IDs follow the order in which PRDs were written.
