@@ -1,0 +1,236 @@
+# 0011 — An idle CPU: sleeping between key presses
+
+- Status: Accepted
+- Owner: @rarugitu
+- Milestone: M7 (Interrupts), after M6
+- Last updated: 2026-12-13
+
+## Summary
+
+Heniek never rests. While the shell waits for a key, the kernel asks the serial port and
+the USB controller "anything yet?" millions of times a second (`console_getc()`,
+0010 HID-6). Nothing is lost by that, but the CPU runs flat out: a Parallels VM shows
+**100% CPU** for Heniek sitting at its prompt, a Mac's fans notice, and a Pi 4 runs hot
+for nothing.
+
+The fix is the instruction `wfi`, "wait for interrupt": the core stops until an
+interrupt arrives. A hypervisor sees `wfi` and takes the virtual CPU off the real one,
+so an idle VM costs almost nothing. But `wfi` only ends when an interrupt arrives, and
+Heniek has never had one. So M7 brings the smallest useful piece of interrupt
+handling:
+
+```
+timer         "wake me in 1 ms"        the CPU's own generic timer (CNTV)
+  └─ GIC      passes the timer's signal to the core   drivers/gic.c (v2 and v3)
+       └─ wfi the core sleeps until then, then checks the UART and USB again
+```
+
+Step one needs no interrupt *handler* at all. Interrupts stay masked in the CPU, so it
+takes no exception, but a pending one still ends `wfi` (Arm ARM: WFI wake-up events). The
+kernel wakes, looks at the keyboard and the UART, and sleeps again.
+
+Step two (Q1) goes on to real interrupt handling. The timer interrupts a running user
+program, so **Ctrl+C can stop a program stuck in a loop**. 0000 named that "the likely
+next PRD".
+
+## Goals
+
+- An idle Heniek uses almost no CPU: a Parallels VM at the prompt shows a few percent at
+  most, instead of 100%. The same holds under QEMU, and on a Pi 4 it runs cooler.
+- Keys and mouse moves feel as immediate as now: a key waits at most one timer tick.
+- Learners meet interrupts one idea at a time: first an interrupt that only wakes the
+  CPU, then (Q1) one that runs a handler.
+- It works on every board: QEMU `virt` (GICv2, and GICv3 with `gic-version=3`), the Pi 4
+  (GIC-400, a GICv2), and Parallels (GICv3, V1).
+
+## Non-goals
+
+- Interrupt-driven devices: the UART and USB stay polled, but only once per tick.
+  USB through MSI is a later PRD.
+- A scheduler, or more than one program at a time (0000).
+- Power management beyond `wfi`: no CPU frequency changes, no `PSCI CPU_SUSPEND`.
+- Other cores (SMP): they stay parked.
+
+## How it fits together
+
+```
+console_getc()                    kernel/console.c
+  loop:
+    UART has a byte?  → return it
+    usb_poll(); key queued?  → return it
+    cpu_idle()                    kernel/idle.c
+      timer_wake_in(1 ms)         drivers/timer.c: CNTV_TVAL_EL0, CNTV_CTL_EL0
+      wfi                         sleeps; the GIC raises the timer's interrupt (PPI 27)
+      timer_stop()                the interrupt goes away again: nothing to acknowledge
+```
+
+- **The GIC** ("generic interrupt controller") decides which interrupt reaches which
+  core. Heniek enables exactly one: the timer's, a "private peripheral interrupt" (PPI)
+  that each core has for itself. GICv2 (QEMU `virt` default, the Pi 4) is programmed
+  through two memory-mapped blocks, the distributor and the CPU interface. GICv3
+  (Parallels) has a distributor, a "redistributor" per core, and system registers
+  (`ICC_*_EL1`) instead of the CPU interface block.
+- **Where the GIC is:** from the board header (QEMU `virt` started with `make run`, Pi 4),
+  or from the ACPI **MADT** table, read by the EFI loader and passed in the boot info
+  record (Parallels, QEMU with edk2), like the PCIe address in 0010.
+- **The `mouse` command** busy-waits in user mode today (it calls `SYSCALL_MOUSE` over and
+  over), so it would still use 100% CPU. The system call now waits, sleeping, until
+  something changes or a key is pressed, with a time limit.
+- **Without a GIC** (a board where none is found), Heniek polls as before and says so
+  once: `idle: no interrupt controller found, polling`.
+
+## Requirements
+
+### Interrupt controller and timer
+
+| ID | Priority | Requirement |
+|----|----------|-------------|
+| GIC-1 | P0 | `drivers/gic.c`, GICv2: enable the distributor and the CPU interface, set the priority mask, and enable the timer's PPI (with a priority). Nothing else is enabled. |
+| GIC-2 | P0 | GICv3: wake this core's redistributor (`GICR_WAKER`), enable the timer's PPI in its SGI/PPI frame, enable system register access (`ICC_SRE_EL1`), the priority mask (`ICC_PMR_EL1`) and group 1 (`ICC_IGRPEN1_EL1`). |
+| GIC-3 | P0 | The GIC's version and addresses come from the board header (`BOARD_GIC_VERSION`, `BOARD_GICD_BASE`, `BOARD_GICC_BASE` or `BOARD_GICR_BASE`), or from the boot info record when the EFI loader found an ACPI MADT (boot info version 2). Their 2 MiB blocks are mapped as device memory (`mmu_add_region`, 0010). |
+| GIC-4 | P0 | A boot line says what was found: `GIC: v3 at 0x08000000, the CPU sleeps when idle`, or `idle: no interrupt controller found, polling`. |
+| TMR-1 | P0 | `drivers/timer.c`: `timer_wake_in(microseconds)` and `timer_stop()`, on the EL1 virtual timer (`CNTV_*`, PPI 27; Q3). When started at EL2 (the Pi), `CNTVOFF_EL2` is set to 0 before dropping to EL1, so the virtual counter equals the physical one. |
+
+### Idling
+
+| ID | Priority | Requirement |
+|----|----------|-------------|
+| IDLE-1 | P0 | `cpu_idle()` (`kernel/idle.c`): arm the timer for one tick (Q2), `wfi`, stop the timer. Interrupts stay masked at EL1 (`DAIF.I`), so no exception is taken. |
+| IDLE-2 | P0 | `console_getc()` idles between checks instead of spinning. A key is never lost: the UART's FIFO and the USB controller's event ring hold input while the CPU sleeps. |
+| IDLE-3 | P0 | `SYSCALL_MOUSE` waits, idling, until the pointer, the buttons or the key state change, or 100 ms pass. The `mouse` command's output doesn't change. |
+| IDLE-4 | P1 | `info` shows how much of the time since boot the CPU slept: `Idle         : 99.7% of the time since boot` (Q5). |
+| IDLE-5 | P0 | With no GIC, everything works as today (polling), after the message in GIC-4. |
+
+### Stopping a runaway program (Q1, step two)
+
+| ID | Priority | Requirement |
+|----|----------|-------------|
+| BRK-1 | P1 | While a user program runs, the timer interrupt is unmasked (the program's `SPSR` has `I` clear) and ticks every 10 ms. The kernel's IRQ vector saves the program's registers, acknowledges the interrupt at the GIC (`IAR`/`EOIR`, or `ICC_IAR1_EL1`/`ICC_EOIR1_EL1`), and re-arms the timer. |
+| BRK-2 | P1 | On each tick the kernel checks the UART and the USB keyboard for Ctrl+C (0x03). If it's there, the program ends with `[stopped by Ctrl+C]`, and the shell starts again, as after a fault (0005). Other keys stay queued for the program. |
+| BRK-3 | P1 | A new shell command `spin` loops forever, to try it. |
+| BRK-4 | P1 | Interrupts stay masked while the kernel runs (system calls, faults): the kernel is never interrupted, so none of its code has to be re-entrant. |
+
+### Testing
+
+| ID | Priority | Requirement |
+|----|----------|-------------|
+| TST-29 | P0 | Every existing test still passes. Each one waits at a prompt, so a CPU that never wakes up would hang them all. |
+| TST-30 | P0 | QEMU `virt` with `gic-version=3` runs `boot.txt`, `shell.txt` and `usb.txt`, so the GICv3 path (Parallels') is tested in CI. The UEFI tests already cover the MADT path. |
+| TST-31 | P0 | `tests/run.py` gets a step `% CPU < N`, which measures QEMU's CPU time over two seconds (`/proc/<pid>/stat` on Linux, `ps` on macOS). `tests/idle.txt` checks that Heniek at its prompt uses less than 25% of a core, and the same during `mouse` (Q4). |
+| TST-32 | P1 | `tests/stop.txt`: `spin`, then Ctrl+C over the serial port and over the USB keyboard; the shell comes back (BRK-1 to BRK-3). |
+| TST-33 | P0 | The Pi's tests run under QEMU `raspi4b` with its GIC-400 (V6). |
+
+## Acceptance criteria
+
+- A Parallels VM at the Heniek prompt shows at most a few percent CPU in Parallels'
+  window or Activity Monitor (V2), and typing and the pointer feel the same as before.
+- `make test` passes on every board and toolchain, including the GICv3 and idle tests.
+- (Q1 b) `spin`, then Ctrl+C, brings the shell back, over serial and on a USB keyboard.
+
+## Technical notes
+
+- **T1, why `wfi` and not `wfe`:** `wfe` with the timer's "event stream"
+  (`CNTKCTL_EL1.EVNTEN`) would need no GIC at all, and on a real Pi it does save power. But
+  hypervisors usually let `wfe` return at once (it's meant for short spin-waits; QEMU's
+  macOS accelerator ignores it), so a VM would still use 100%. `wfi` is what hypervisors
+  wait on.
+- **T2, waking without a handler:** a pending interrupt ends `wfi` even while `PSTATE.I`
+  masks it (Arm ARM, "wake-up events for WFI"; Linux's idle loop relies on the same). The
+  timer's interrupt is level-triggered: it goes away when the timer is stopped or
+  re-armed, so step one never acknowledges anything at the GIC.
+- **T3, tick length and latency:** at 115,200 baud the PL011's 32-byte receive FIFO fills
+  in about 2.8 ms, so a 1 ms tick never loses typed or pasted text. USB events wait in the
+  event ring (64 entries), and a key reaches the shell at most 1 ms later.
+- **T4, addresses:** QEMU `virt`: GICv2 distributor `0x0800_0000`, CPU interface
+  `0x0801_0000`; GICv3 distributor `0x0800_0000`, redistributors `0x080A_0000`. Pi 4
+  (GIC-400): distributor `0xFF84_1000`, CPU interface `0xFF84_2000` (V3). Parallels: from
+  the MADT (V1).
+- **T5, the MADT:** a list of records after a 44-byte header. Type `0x0C` (GIC
+  distributor) gives the distributor's address and the GIC version; type `0x0E` (GIC
+  redistributor) the redistributors' range; type `0x0B` (GICC, one per core) the CPU
+  interface's address for GICv2. The loader passes the first of each (about 40 lines).
+- **T6, size estimate:** GIC v2 + v3 ~130 lines, timer and idle ~40, the MADT in the
+  loader ~40, the mouse system call ~15, `info` ~10: about 235 code lines for step one.
+  Step two adds the IRQ vector path, acknowledging, Ctrl+C and `spin`: ~110 more. The
+  kernel is at 4,874 of 5,500 lines, and 0010 part B (the Pi's PCIe and hubs) still needs
+  about 450. That's over the M6 budget (Q6).
+- **T7, CNTVOFF:** at EL1 the virtual counter is the physical one minus `CNTVOFF_EL2`,
+  which only EL2 can set. QEMU and Parallels start Heniek at EL1 with a sensible value;
+  on the Pi, `cpu/boot.S` sets it to 0 while still at EL2 (V5).
+
+## Alternatives considered
+
+- **Keep polling, but slower** (sleep-loop on the counter): still 100% CPU, because a
+  loop reading the counter is still a running CPU.
+- **`wfe` with the event stream** (T1): no GIC needed, about 10 lines, but probably no
+  help in Parallels, where the problem was seen. It could be added as a fallback for
+  boards without a GIC (IDLE-5).
+- **Interrupts for the UART and USB (MSI) right away:** no tick at all and the lowest
+  power, but three more interrupt sources per board, and MSI needs the ITS on GICv3. A
+  1 ms tick gets nearly all the benefit.
+
+## Decisions
+
+| # | Question | Decision | Date |
+|---|----------|----------|------|
+| D1 | How much of "interrupts" goes into M7 | **Both steps:** idle with `wfi` (P0), then a real timer interrupt handler so Ctrl+C stops a runaway program, with a `spin` command to try it (P1, BRK-1 to BRK-4). | 2026-12-13 |
+| D2 | Tick length | **1 ms**: no key waits noticeably, and pasted serial text is never lost (T3). | 2026-12-13 |
+| D3 | Which timer | **The EL1 virtual timer** (`CNTV`, PPI 27), with `CNTVOFF_EL2` set to 0 on the Pi (T7). The recommended default; the owner didn't object. | 2026-12-13 |
+| D4 | Testing that it sleeps | **Measure QEMU's CPU time** in the test runner (TST-31): under 25% of a core at the prompt and during `mouse`. | 2026-12-13 |
+| D5 | Showing the idle time | **A line in `info`** (IDLE-4). The recommended default; the owner didn't object. | 2026-12-13 |
+| D6 | The line budget | **6,500 code lines for M7** (0000), which also makes room for 0010 part B. `MILESTONE` in the Makefile becomes M7 when M7's implementation starts. | 2026-12-13 |
+
+## Open questions
+
+None. Q1–Q6 became D1–D6. (Kept below for the record.)
+
+- **Q1: How much of "interrupts" goes into M7?** (a) **Both steps** (recommended): idle
+  with `wfi` (P0), then real interrupt handling so Ctrl+C stops a looping program (P1,
+  BRK-1 to BRK-4). It's the vision's next step, and the handler is the classic interrupt
+  lesson. (b) Only idling: the smallest change that fixes the 100% CPU; Ctrl+C becomes its
+  own PRD later.
+- **Q2: How long is a tick?** (a) **1 ms** (recommended): no key waits noticeably and no
+  pasted text is lost (T3), and 1,000 wake-ups a second still cost a VM only a few
+  percent. (b) 10 ms: even less CPU, but pasting into the serial port could overflow the
+  UART's FIFO (unless the UART gets its own interrupt, which is more per-board work).
+- **Q3: Which timer?** (a) **The virtual timer** (`CNTV`, PPI 27) (recommended): the one
+  hypervisors are built around, and the one Linux guests use. It needs `CNTVOFF_EL2` set
+  on the Pi (T7). (b) The EL1 physical timer (`CNTP`, PPI 30): no offset to care about,
+  but some hypervisors trap and emulate every access to it.
+- **Q4: How do we test that it really sleeps?** (a) **Measure QEMU's CPU time** in the
+  test runner (TST-31) (recommended): it fails if someone brings busy-waiting back. (b)
+  Only check that everything still works: simpler, but a regression to 100% CPU would go
+  unnoticed until someone looks at Parallels.
+- **Q5: Show the idle time?** (a) **Yes, a line in `info`** (recommended, IDLE-4): about 10
+  lines, and it makes the change visible from inside Heniek. (b) No.
+- **Q6: The line budget.** 0010 part B and M7 don't fit 5,500 lines together (T6). (a)
+  **M7 budget 6,500** (recommended): room for both, with margin. (b) 6,000: tight. (c)
+  Keep 5,500 and shrink something else first.
+
+## Verification tasks
+
+- [ ] V1: Parallels' MADT: the GIC version and the distributor and redistributor addresses.
+  The loader probe (`LOADER_DEBUG=1`) learns to print the MADT's records for this.
+- [ ] V2: Parallels' CPU use for an idle Heniek, before and after (Parallels' window and
+  Activity Monitor). Also that keys and the pointer are as responsive as before.
+- [ ] V3: The Pi 4's GIC-400 addresses, and that the firmware's start-up code (armstub)
+  leaves the GIC usable from EL1 for non-secure interrupts.
+- [ ] V4: That Parallels takes the virtual CPU off the real one on `wfi` (V2 shows it).
+- [ ] V5: `CNTVOFF_EL2` on the Pi: set by the firmware, or garbage unless we set it.
+- [ ] V6: That QEMU's `raspi4b` emulates the GIC-400 at the same addresses.
+
+## References
+
+- Arm Architecture Reference Manual (Armv8-A): WFI and its wake-up events; the generic
+  timer (`CNTV_CTL_EL0`, `CNTV_TVAL_EL0`, `CNTVOFF_EL2`).
+- Arm GIC Architecture Specification v3/v4 (IHI 0069) and the GIC-400 TRM (GICv2).
+- ACPI 6.5, section 5.2.12: the MADT and its GIC structures.
+- QEMU `hw/arm/virt.c` (the memory map); Linux `arch/arm64/kernel/idle.c` (idling with
+  interrupts masked).
+
+## Changelog
+
+- 2026-12-13: Initial draft, after the first Parallels runs of 0010 showed 100% CPU at the
+  prompt.
+- 2026-12-13: Q&A: decided D1–D6 (both steps, 1 ms tick, virtual timer, CPU-time test,
+  idle time in `info`, 6,500-line budget).

@@ -57,9 +57,13 @@ else ifneq ($(filter M3 M4,$(MILESTONE)),)
 else ifeq ($(MILESTONE),M5)
   SIZE_BUDGET := 24576
   LINE_BUDGET := 2400
-else
+else ifeq ($(MILESTONE),M6)
   SIZE_BUDGET := 65536
   LINE_BUDGET := 5500
+else
+  # M7 (PRD 0011 D6): room for the idle CPU and 0010 part B (the Pi's PCIe, hubs).
+  SIZE_BUDGET := 65536
+  LINE_BUDGET := 6500
 endif
 # The EFI loader (PRD 0007), not counting the kernel it carries.
 # The EFI loader, without the kernel inside it: 4 KiB in M5, 6 KiB from M6
