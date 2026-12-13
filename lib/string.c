@@ -2,7 +2,7 @@
  * string.c — simple byte-at-a-time memory and string functions
  *
  * Real C libraries use clever word-at-a-time tricks to make these fast.
- * Grazie keeps the obvious loops: they are easy to check, and our strings
+ * Heniek keeps the obvious loops: they are easy to check, and our strings
  * are tiny. Byte-at-a-time also never makes an unaligned access, which
  * matters while the MMU is off (PRD 0001, technical notes).
  *

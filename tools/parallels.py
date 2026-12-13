@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-parallels.py — run Grazie in a Parallels Desktop VM and talk to its serial port
+parallels.py — run Heniek in a Parallels Desktop VM and talk to its serial port
 
 Parallels Desktop Standard has no command-line tool, so the VM is created
 once by hand (`setup` prints the steps). After that, `run`:
@@ -9,18 +9,18 @@ once by hand (`setup` prints the steps). After that, `run`:
      while the VM runs;
   2. if the VM isn't running, opens its .pvm bundle (which starts it in
      Parallels) and waits for the socket to appear;
-  3. joins your terminal to the socket: what you type goes to Grazie, what
-     Grazie prints appears here. Ctrl-] disconnects; the VM keeps running.
+  3. joins your terminal to the socket: what you type goes to Heniek, what
+     Heniek prints appears here. Ctrl-] disconnects; the VM keeps running.
 
 `run --stdio` does the same without touching the terminal settings, so the
 test runner (tests/run.py) can drive the VM like it drives QEMU. It exits
-when the VM closes the socket, e.g. after Grazie's `poweroff`.
+when the VM closes the socket, e.g. after Heniek's `poweroff`.
 
 Uses only the Python standard library (PRD 0007, HOST-1 to HOST-3).
 
 Usage:
-  python3 tools/parallels.py setup --iso build/parallels/grazie.iso --socket /tmp/grazie-serial.sock
-  python3 tools/parallels.py run --vm ~/Parallels/Grazie.pvm --socket /tmp/grazie-serial.sock
+  python3 tools/parallels.py setup --iso build/parallels/heniek.iso --socket /tmp/heniek-serial.sock
+  python3 tools/parallels.py run --vm ~/Parallels/Heniek.pvm --socket /tmp/heniek-serial.sock
 """
 
 import argparse
@@ -35,12 +35,12 @@ DISCONNECT_KEY = b"\x1d"      # Ctrl-]
 START_TIMEOUT_SECONDS = 60
 
 SETUP_STEPS = """\
-One-time setup of the Grazie VM in Parallels Desktop (any edition):
+One-time setup of the Heniek VM in Parallels Desktop (any edition):
 
  1. Parallels Desktop > File > New... > "Install Windows, Linux or macOS from an image file".
  2. Choose the image:      {iso}
     (If Parallels can't detect the OS: choose "Other Linux" / "Other OS" and continue.)
- 3. Name it "Grazie" and tick "Customize settings before installation".
+ 3. Name it "Heniek" and tick "Customize settings before installation".
  4. In the configuration window:
       Hardware > CPU & Memory : 1 processor, 256 MB (more is fine)
       Hardware > Network       : remove it, or untick "Connected"
@@ -49,11 +49,11 @@ One-time setup of the Grazie VM in Parallels Desktop (any edition):
                  and the mode to "Server" (Parallels creates the socket).
       Hardware > Boot Order    : CD/DVD first.
  5. Close the window and click Continue. The VM boots; its window says
-    "Grazie EFI loader: starting Grazie on the serial port."
+    "Heniek EFI loader: starting Heniek on the serial port."
  6. From now on, run:  make parallels
     It rebuilds {iso} in place, starts the VM if needed, and connects
-    this terminal to Grazie. If the VM was already running an older build,
-    type `reboot` at the Grazie prompt to boot the new one.
+    this terminal to Heniek. If the VM was already running an older build,
+    type `reboot` at the Heniek prompt to boot the new one.
 
 Your VM is expected at {vm} (override with PARALLELS_VM=...).
 """
@@ -75,7 +75,7 @@ def start_vm_and_connect(vm, path, quiet):
     client = connect(path)
     if client:
         if not quiet:
-            print("Connected to the running VM. (Type `reboot` in Grazie to boot a new build.)")
+            print("Connected to the running VM. (Type `reboot` in Heniek to boot a new build.)")
         return client
     if not os.path.isdir(vm):
         sys.exit(f"error: no VM at {vm}. Do the one-time setup first: make parallels-setup")
@@ -121,9 +121,9 @@ def run(args):
     import termios
     import tty
     saved = termios.tcgetattr(sys.stdin)
-    print("Connected to Grazie's serial port. Press Enter for a prompt; Ctrl-] disconnects.\r")
+    print("Connected to Heniek's serial port. Press Enter for a prompt; Ctrl-] disconnects.\r")
     try:
-        tty.setraw(sys.stdin)  # every key goes straight to Grazie, as on a real serial line
+        tty.setraw(sys.stdin)  # every key goes straight to Heniek, as on a real serial line
         pump(client, interactive=True)
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, saved)
@@ -136,10 +136,10 @@ def main():
     setup = commands.add_parser("setup", help="print the one-time VM setup steps")
     setup.add_argument("--iso", required=True)
     setup.add_argument("--socket", required=True)
-    setup.add_argument("--vm", default=os.path.expanduser("~/Parallels/Grazie.pvm"))
-    start = commands.add_parser("run", help="start the VM if needed and connect to Grazie")
+    setup.add_argument("--vm", default=os.path.expanduser("~/Parallels/Heniek.pvm"))
+    start = commands.add_parser("run", help="start the VM if needed and connect to Heniek")
     start.add_argument("--socket", required=True)
-    start.add_argument("--vm", default=os.path.expanduser("~/Parallels/Grazie.pvm"))
+    start.add_argument("--vm", default=os.path.expanduser("~/Parallels/Heniek.pvm"))
     start.add_argument("--stdio", action="store_true", help="plain stdin/stdout, for tests")
     args = parser.parse_args()
 

@@ -4,7 +4,7 @@
 # stack would silently grow down over the kernel's variables. With it, the
 # first write below the stack faults, and the panic handler (running on its
 # own separate stack) can still print a report.
-< ^Grazie
+< ^Heniek
 < KERNEL_TEST: recursing until the stack overflows
 < KERNEL PANIC: unexpected exception
 < EC=0x25 \(data abort, same EL\)

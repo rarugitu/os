@@ -1,7 +1,7 @@
 /*
- * boot.S — the very first instructions Grazie runs after power-on
+ * boot.S — the very first instructions Heniek runs after power-on
  *
- * When QEMU (or the Raspberry Pi firmware) starts Grazie, it loads our image
+ * When QEMU (or the Raspberry Pi firmware) starts Heniek, it loads our image
  * into memory and jumps to _start with almost nothing set up: no stack, no
  * zeroed variables, maybe even the "wrong" privilege level. C code can't run
  * like that, so this file prepares the bare minimum and then calls kmain().
@@ -55,7 +55,7 @@
 _start:
     /* ---- Step 1: only core 0 continues (BOOT-2) ----------------------
      * On a multi-core chip, every core may start running this code.
-     * Grazie is single-core, so the others go to sleep forever.
+     * Heniek is single-core, so the others go to sleep forever.
      * MPIDR_EL1 (Multiprocessor Affinity Register): its lowest byte (Aff0)
      * is this core's number within its cluster. */
     mrs     x1, mpidr_el1           // x1 = which core am I?

@@ -4,7 +4,7 @@
  * An "ABI" (Application Binary Interface) is an agreement about how two
  * separately built programs talk to each other: which numbers mean what,
  * and how structures are laid out in memory. This file is that agreement
- * between Grazie's kernel and the shell. It's the ONLY kernel header that
+ * between Heniek's kernel and the shell. It's the ONLY kernel header that
  * user code (user/) may include, and it contains only plain definitions:
  * no kernel functions or variables.
  *

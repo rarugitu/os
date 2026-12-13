@@ -1,6 +1,6 @@
 # lib/ — small helpers shared by the kernel and the shell
 
-Grazie has no C library underneath it, so the few library functions it needs
+Heniek has no C library underneath it, so the few library functions it needs
 are written here. These files are compiled into the kernel, and (from M3) a
 second time into the shell, so they must not depend on anything else.
 

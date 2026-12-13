@@ -10,12 +10,12 @@
  * Only this file and board/rpi4.h may contain raw hardware addresses
  * (PRD 0006 COM-4).
  *
- * Memory map (the parts Grazie uses):
+ * Memory map (the parts Heniek uses):
  *
  *   0x0000_0000  flash memory (unused)
  *   0x0900_0000  PL011 UART: the serial console
  *   0x4000_0000  start of RAM (128 MiB with -m 128M)
- *   0x4008_0000  Grazie's kernel image is loaded here (see linker.ld)
+ *   0x4008_0000  Heniek's kernel image is loaded here (see linker.ld)
  *   0x4020_0000  user memory: the shell runs here (2 MiB, from M3)
  *   0x4800_0000  end of RAM: nothing is here, so accessing it faults
  */

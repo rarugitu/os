@@ -1,5 +1,5 @@
 /*
- * exceptions.c — what Grazie does when the CPU reports an exception
+ * exceptions.c — what Heniek does when the CPU reports an exception
  *
  * There are two very different cases:
  *

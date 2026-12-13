@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-check_headers.py — the educational lint for Grazie (`make lint`)
+check_headers.py — the educational lint for Heniek (`make lint`)
 
 What it does
 ------------
-Grazie is written to be read and learned from, so PRD 0006 sets a few rules
+Heniek is written to be read and learned from, so PRD 0006 sets a few rules
 that are easy to forget. This script checks them automatically:
 
     COM-1  Every source file starts with a header comment of at least 3 lines
@@ -38,7 +38,7 @@ import os
 import re
 import sys
 
-# The top-level directories that hold Grazie's source code (PRD 0006 layout).
+# The top-level directories that hold Heniek's source code (PRD 0006 layout).
 CODE_DIRECTORIES = ["cpu", "board", "drivers", "kernel", "lib", "user", "efi"]
 
 # Files directly in the repository root that are also checked.
@@ -193,7 +193,7 @@ def check_readmes(problems):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check Grazie's comment and layout rules.")
+    parser = argparse.ArgumentParser(description="Check Heniek's comment and layout rules.")
     parser.add_argument("--root", default=".", help="repository root (default: current directory)")
     args = parser.parse_args()
     os.chdir(args.root)  # every path below is relative to the repository root

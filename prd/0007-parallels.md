@@ -7,10 +7,10 @@
 
 ## Summary
 
-Make Grazie run in a **Parallels Desktop** virtual machine on an Apple Silicon Mac. After a
+Make Heniek run in a **Parallels Desktop** virtual machine on an Apple Silicon Mac. After a
 one-time, five-minute VM setup in the Parallels window, one command does the rest:
 `make parallels` rebuilds the boot image, starts the VM, and connects your terminal to
-Grazie's serial console. This works with **Parallels Desktop Standard**, which has no
+Heniek's serial console. This works with **Parallels Desktop Standard**, which has no
 command-line tool (D5). With Pro or Business, `prlctl` can also automate the one-time setup.
 
 A Parallels VM isn't like QEMU's `virt` machine or a Raspberry Pi. It has no way to load a
@@ -51,7 +51,7 @@ at an address" style of QEMU and the Pi.
 
 Parallels doesn't document its virtual ARM hardware. These facts were **reported by two
 hobby-OS projects** that boot on Parallels (see *References*) and must be confirmed on our
-own VM first (V1). Grazie's design must not rely on anything else.
+own VM first (V1). Heniek's design must not rely on anything else.
 
 | Item | Reported value | Notes |
 |------|----------------|-------|
@@ -59,11 +59,11 @@ own VM first (V1). Grazie's design must not rely on anything else.
 | Serial console | PL011 UART at `0x0211_0000` | The same UART as QEMU `virt` and the Pi. Listed in the ACPI **DBG2** table; there's **no SPCR** table. Polled input works. |
 | Interrupt controller | GICv3: distributor `0x0201_0000`, redistributors `0x0250_0000` | Not needed until an interrupts PRD. |
 | PSCI conduit | `smc` (from the ACPI FADT) | For `poweroff` and `reboot`. |
-| Timer | Generic timer, PPIs 30 and 27 | Grazie only reads the counter. |
+| Timer | Generic timer, PPIs 30 and 27 | Heniek only reads the counter. |
 | Exception level at boot | EL1 expected on M1/M2 Macs | Possibly EL2 on newer Macs with nested virtualization (V5). `boot.S` already handles both. |
 | RAM base | `0x4000_0000` (1 GiB), as on QEMU `virt` | Inferred from CosmoOS's report that a 4096 MB VM's "RAM ends at 5120 MiB". So the Parallels board uses the same `KERNEL_BASE` and `USER_BASE` as `qemu-virt`. |
 | Host side of the serial port | A Unix socket or an output file | Set in the VM's *Configure → Hardware → Add → Serial Port* dialog, or with `prlctl set <vm> --device-add serial --socket <path>` on Pro/Business. |
-| Pitfalls reported | An `isb` is needed after page-table updates on Apple CPUs; wide or unaligned reads of device memory fault; device addresses changed in Parallels 27.1 | Grazie already uses `isb` after enabling the MMU and only does aligned 32-bit MMIO. |
+| Pitfalls reported | An `isb` is needed after page-table updates on Apple CPUs; wide or unaligned reads of device memory fault; device addresses changed in Parallels 27.1 | Heniek already uses `isb` after enabling the MMU and only does aligned 32-bit MMIO. |
 
 ## Design overview
 
@@ -79,7 +79,7 @@ make parallels
 
 Inside the VM:
   UEFI firmware ──▶ EFI loader (EL1 or EL2, MMU on, firmware still in charge)
-                      1. print "Grazie is starting on the serial port..." on the VM screen
+                      1. print "Heniek is starting on the serial port..." on the VM screen
                       2. check the board constants against ACPI DBG2 (UART address)
                       3. reserve the kernel and user blocks (AllocatePages at fixed address)
                       4. copy kernel.bin to KERNEL_BASE
@@ -107,7 +107,7 @@ contains `user.bin`.
 |----|-----|-------------|
 | EFI-1 | P0 | A new top-level folder `efi/` (with a README, per 0006) holds the loader. Its output is `build/parallels/BOOTAA64.EFI`, a valid PE/COFF EFI application for AArch64 that embeds `kernel.bin` with `.incbin`. |
 | EFI-2 | P0 | The loader builds with **both toolchains** (0003 BLD-1). Unless Q1 decides otherwise, the PE/COFF header is written by hand in assembly, as Linux does for its arm64 `Image`, and the file is produced with `objcopy -O binary`. |
-| EFI-3 | P0 | Before leaving the firmware, the loader prints one short message on the firmware console (the VM window), telling the user that Grazie runs on the serial port and how to connect. |
+| EFI-3 | P0 | Before leaving the firmware, the loader prints one short message on the firmware console (the VM window), telling the user that Heniek runs on the serial port and how to connect. |
 | EFI-4 | P0 | The loader reserves the kernel's and the user's 2 MiB blocks with `AllocatePages(AllocateAddress, ...)`. If that fails, it prints which address range was unavailable and returns to the firmware. It must never overwrite memory it doesn't own. |
 | EFI-5 | P0 | It calls `GetMemoryMap` then `ExitBootServices`, retrying if the memory map changed in between (the UEFI-specified pattern). |
 | EFI-6 | P0 | The hand-off: clean the data cache for the kernel image to the Point of Coherency, invalidate the instruction cache, turn the MMU and caches off at the **current** EL (EL1 or EL2), and branch to `KERNEL_BASE` with interrupts masked. The kernel then starts exactly as on the other boards. |
@@ -120,11 +120,11 @@ contains `user.bin`.
 | ID | Pri | Requirement |
 |----|-----|-------------|
 | HOST-1 | P0 | **One-time setup, Parallels Standard:** `docs/parallels.md` walks through creating the VM in the Parallels window, with screenshots or exact menu names: "Other OS", boot from `build/parallels/<boot image>`, about 256 MiB of RAM, 1 CPU, no network, and a serial port backed by the socket `build/parallels/serial.sock`. `make parallels-setup` prints the same steps with the real paths filled in. |
-| HOST-2 | P0 | **Every run:** `make parallels` (macOS only) builds the loader, rewrites the boot image **in place** at the same path, then runs `tools/parallels.py`, which starts the VM if it isn't running (by opening its `.pvm` bundle, V8), waits for the serial socket, and connects the terminal to it. Ctrl-] disconnects; the VM keeps running. Grazie's own `poweroff` and `reboot` stop and restart the VM. |
+| HOST-2 | P0 | **Every run:** `make parallels` (macOS only) builds the loader, rewrites the boot image **in place** at the same path, then runs `tools/parallels.py`, which starts the VM if it isn't running (by opening its `.pvm` bundle, V8), waits for the serial socket, and connects the terminal to it. Ctrl-] disconnects; the VM keeps running. Heniek's own `poweroff` and `reboot` stop and restart the VM. |
 | HOST-3 | P0 | The boot image is built with tools that ship with macOS or the Python standard library (V3). The only extra requirement is Parallels Desktop itself, any edition. `tools/parallels.py` uses only the Python standard library to talk to the socket (no `socat`). |
 | HOST-4 | P1 | **Pro/Business extra:** if `prlctl` is installed, `make parallels-setup` does the one-time setup itself (create the VM, attach the image and the serial socket), and `make parallels-stop` / `make parallels-delete` work. Without `prlctl` these targets explain what to do by hand. |
 | HOST-5 | P1 | `make test BOARD=parallels` runs the board-neutral test cases (`boot_el2.txt` or `boot.txt` depending on V5, `isolation.txt`, `reboot.txt`, the crash cases) against the VM, using `tools/parallels.py --stdio` as the runner's `--cmd`. It's run by hand on a Mac, not in CI. Crash cases need a test kernel in the boot image, so the script swaps images between cases. |
-| HOST-6 | P2 | `docs/mac.md` explains the ways to run Grazie on a Mac: Parallels (`make parallels`), QEMU from Homebrew (`make run`), and UTM. |
+| HOST-6 | P2 | `docs/mac.md` explains the ways to run Heniek on a Mac: Parallels (`make parallels`), QEMU from Homebrew (`make run`), and UTM. |
 
 ### Testing in CI
 
@@ -135,7 +135,7 @@ contains `user.bin`.
 ## Acceptance criteria
 
 1. On an Apple Silicon Mac with **Parallels Desktop Standard**: after following the one-time
-   setup guide, `make parallels` shows the Grazie banner and the `>` prompt in the terminal
+   setup guide, `make parallels` shows the Heniek banner and the `>` prompt in the terminal
    within 15 s. After changing code, running `make parallels` again boots the new build,
    with no clicks in the Parallels UI.
 2. Every command from 0002 and 0005 works in the VM. Every `fault KIND` restarts the shell
@@ -174,7 +174,7 @@ contains `user.bin`.
   (`tests/efi.txt`) and at EL2 (`boot_el2.txt`), on both toolchains. The DBG2 check
   passes there (QEMU's UART at `0x0900_0000`), and a Parallels build booted under QEMU
   stops with the mismatch message, as EFI-7 requires.
-- **Boot medium (D6):** the ISO (`build/parallels/grazie.iso`), because Parallels' "new VM
+- **Boot medium (D6):** the ISO (`build/parallels/heniek.iso`), because Parallels' "new VM
   from an image file" wizard takes it directly. `tools/make_boot_image.py` writes it (and a
   FAT image, `esp.img`) with the Python standard library, so V3's "no extra installs" holds.
   Whether Parallels picks up an ISO rewritten in place (V3a) is still to check.
@@ -207,7 +207,7 @@ contains `user.bin`.
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | Which Mac virtualizer is the M5 target? | **Parallels Desktop**, at the owner's request. QEMU and UTM are documented as alternatives. | 2026-12-13 |
-| D2 | How does Grazie get control in a UEFI VM? | **A separate EFI loader that embeds the unchanged kernel**, rather than an EFI-capable kernel. | 2026-12-13 |
+| D2 | How does Heniek get control in a UEFI VM? | **A separate EFI loader that embeds the unchanged kernel**, rather than an EFI-capable kernel. | 2026-12-13 |
 | D3 | How is the PE/COFF file made? | **A hand-written header in assembly** plus `objcopy -O binary`, like Linux's arm64 `Image`. It works with both toolchains (EFI-2) and shows that "an EFI app is just a file with this header". | 2026-12-13 |
 | D4 | M5 budgets | **The kernel image stays at ≤ 24 KiB; the loader, excluding the embedded kernel, ≤ 4 KiB; ≤ 2,400 code lines in total.** | 2026-12-13 |
 | D5 | Parallels edition, and VM setup without `prlctl` | **Target Parallels Desktop Standard**, which has no command-line tool (the CLI is a Pro/Business feature). The VM is created **once by hand**, following a guide (HOST-1). After that, `make parallels` automates every run (HOST-2). `prlctl` automation is an optional extra (HOST-4). Writing `.pvm` bundles ourselves and switching to UTM were rejected. | 2026-12-13 |

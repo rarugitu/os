@@ -1,5 +1,5 @@
 # crash_brk.txt — a breakpoint instruction produces a readable panic dump (TST-4, EXC-3)
-< ^Grazie
+< ^Heniek
 < KERNEL PANIC: unexpected exception
 < EC=0x3c \(BRK\)
 < ELR_EL1: [0-9a-f]{16}

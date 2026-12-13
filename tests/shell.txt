@@ -1,5 +1,5 @@
 # shell.txt — a scripted session covering every shell command and the line editor (TST-3, PRD 0002)
-< ^Grazie \S+ \(EL1, timer \d+ Hz\)$
+< ^Heniek \S+ \(EL1, timer \d+ Hz\)$
 < ^Type 'help' for commands\.$
 < ^> $
 

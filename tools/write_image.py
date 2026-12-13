@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-write_image.py — write grazie.img to a USB stick or SD card, carefully
+write_image.py — write heniek.img to a USB stick or SD card, carefully
 
 Writing a disk image is one command, `dd`, but a typo in the disk name can
 wipe the wrong disk. So before running anything, this script asks the
@@ -15,7 +15,7 @@ or SD card (PRD 0008 WR-2 to WR-5):
 Then it prints and runs the same commands you'd type by hand. On macOS:
 
   diskutil unmountDisk /dev/disk4
-  sudo dd if=build/rpi4/grazie.img of=/dev/rdisk4 bs=4m
+  sudo dd if=build/rpi4/heniek.img of=/dev/rdisk4 bs=4m
   sync
   diskutil eject /dev/disk4
 
@@ -25,7 +25,7 @@ faster.) On Linux it uses lsblk for the checks and `dd ... conv=fsync`.
 Without --disk, it lists the external disks and stops.
 
 Usage:
-  python3 tools/write_image.py --image build/rpi4/grazie.img --disk /dev/disk4
+  python3 tools/write_image.py --image build/rpi4/heniek.img --disk /dev/disk4
 """
 
 import argparse
@@ -158,7 +158,7 @@ def write_linux(image, disk, force):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    parser.add_argument("--image", required=True, help="the disk image (grazie.img)")
+    parser.add_argument("--image", required=True, help="the disk image (heniek.img)")
     parser.add_argument("--disk", help="the stick, e.g. /dev/disk4 (macOS) or /dev/sdb (Linux)")
     parser.add_argument("--force", action="store_true", help="allow disks over 256 GB")
     args = parser.parse_args()

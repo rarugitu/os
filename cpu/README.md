@@ -1,6 +1,6 @@
 # cpu/ — code that talks directly to the AArch64 CPU
 
-This is the lowest layer of Grazie: the first instructions after power-on and
+This is the lowest layer of Heniek: the first instructions after power-on and
 everything that needs special CPU instructions or system registers.
 
 | File | What it does |

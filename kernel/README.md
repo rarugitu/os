@@ -1,6 +1,6 @@
 # kernel/ — the kernel's own logic
 
-This is the part of Grazie that doesn't care which CPU registers or which
+This is the part of Heniek that doesn't care which CPU registers or which
 board it's running on: the order things start in, printing, and what to do
 when something goes wrong.
 

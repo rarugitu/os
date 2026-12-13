@@ -1,5 +1,5 @@
 /*
- * string.h — the handful of memory and string functions Grazie needs
+ * string.h — the handful of memory and string functions Heniek needs
  *
  * These have the same names and behaviour as the standard C ones. That
  * matters: compilers sometimes insert calls to memset/memcpy/memcmp by

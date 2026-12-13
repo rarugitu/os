@@ -1,5 +1,5 @@
 # boot.txt — the kernel boots, prints its banner and powers off cleanly (TST-2, TST-5)
-< ^Grazie \S+ \(EL1, timer \d+ Hz\)$
+< ^Heniek \S+ \(EL1, timer \d+ Hz\)$
 < ^> $
 > poweroff
 = 0

@@ -9,7 +9,7 @@
 
 A built-in, single-threaded shell. It reads a line from the console, splits it
 into arguments, and runs one of a fixed set of built-in commands. It is the only
-"program" Grazie runs.
+"program" Heniek runs.
 
 In M2 the shell runs inside the kernel at EL1. In M3 (0005) it moves to user space (EL0)
 with no behaviour change except `peek` (see SHU-1 to SHU-4 in 0005). To make
@@ -38,7 +38,7 @@ that move cheap, write it as a user program from day one (next section).
 ## User experience
 
 ```
-Grazie 1a2b3c4 (EL1, timer 62500000 Hz)
+Heniek 1a2b3c4 (EL1, timer 62500000 Hz)
 Type 'help' for commands.
 > help
 help             list commands

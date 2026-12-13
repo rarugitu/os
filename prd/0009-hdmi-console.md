@@ -7,13 +7,13 @@
 
 ## Summary
 
-On a Raspberry Pi 4, show Grazie on an **HDMI screen**. Everything that goes to the
+On a Raspberry Pi 4, show Heniek on an **HDMI screen**. Everything that goes to the
 serial console today also appears on the screen: the banner, the shell, the `fault`
 reports and the crash dumps. The serial port keeps working too, so the tests and anyone
 with an adapter see the same text (0008 D5).
 
 The screen is a **framebuffer**: a block of memory where every pixel is a 32-bit colour,
-and the GPU sends it to the monitor 60 times a second. Grazie asks the Pi's GPU firmware
+and the GPU sends it to the monitor 60 times a second. Heniek asks the Pi's GPU firmware
 for one through the **mailbox**, a small message-passing device between the ARM cores and
 the VideoCore GPU. It then draws text into the framebuffer, character by character, from a
 bitmap font. Keyboard input comes in 0010. Until then, you type over serial and the
@@ -25,7 +25,7 @@ your memory.
 
 ## Goals
 
-- On a Pi 4B with a monitor attached, Grazie's output appears on the screen, readable
+- On a Pi 4B with a monitor attached, Heniek's output appears on the screen, readable
   from boot to the `>` prompt, and stays in step with the serial port.
 - Crash dumps and `fault` reports appear on the screen too. A Pi with no serial adapter
   still tells you what went wrong.
@@ -40,14 +40,14 @@ your memory.
 - Screens on QEMU `virt` and Parallels. They stay serial-only; their console has no screen
   part (SCR-8).
 - Unicode. The font covers printable ASCII (0x20–0x7E); other bytes show as a box.
-- ANSI escape sequences. Grazie's line editor only prints `\b \b`, `\r` and `\n` today, so
+- ANSI escape sequences. Heniek's line editor only prints `\b \b`, `\r` and `\n` today, so
   the screen understands those and nothing more.
 - Using the GPU to draw (no 2D or 3D acceleration). The CPU writes the pixels.
 
 ## How the Pi's screen works
 
 ```
- ARM core (Grazie)                         VideoCore GPU (firmware from the stick)
+ ARM core (Heniek)                         VideoCore GPU (firmware from the stick)
  ───────────────                           ──────────────────────────────────────
  1. builds a message in RAM:               
     "set 1920x1080, 32 bits per pixel,     
@@ -68,7 +68,7 @@ your memory.
   address comes back as a bus address: clear its top two bits (`& 0x3FFF_FFFF`) to get the
   ARM address. (To check: V2.)
 - **Caches:** the message sits in cacheable RAM, but the GPU reads memory directly, so
-  Grazie must **clean** the message's cache lines before sending it, and **invalidate**
+  Heniek must **clean** the message's cache lines before sending it, and **invalidate**
   them before reading the reply. The framebuffer itself is mapped **normal non-cacheable**
   (a new MAIR slot). Pixels then go straight to memory, where the GPU scans them out.
 
@@ -150,7 +150,7 @@ kprintf / SYSCALL_WRITE
 - **The firmware's own console** (`console=` on Linux): it doesn't exist. The Pi firmware
   only draws its rainbow splash; text is up to the OS.
 - **A framebuffer the firmware sets up from `config.txt`**, passed in the device tree
-  (`simple-framebuffer`). That saves the mailbox code, but Grazie doesn't read device trees,
+  (`simple-framebuffer`). That saves the mailbox code, but Heniek doesn't read device trees,
   and the mailbox is the classic, documented way.
 - **Cacheable framebuffer plus cache cleaning after each draw.** Faster reads, but every
   draw path then has to remember to clean. The text grid already avoids reads.

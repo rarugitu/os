@@ -1,8 +1,8 @@
-# Grazie
+# Heniek
 
 **A tiny operating system for AArch64, written from scratch to be read and learned from.**
 
-Grazie is a minimal OS in freestanding C and a little ARM assembly. It boots on
+Heniek is a minimal OS in freestanding C and a little ARM assembly. It boots on
 QEMU's `virt` machine (and later on a Raspberry Pi 4B), talks to you over a serial
 console, and runs a small interactive shell. Along the way it shows the core ideas
 of an operating system, from the first instruction after power-on to a protected
@@ -10,16 +10,16 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 
 > **Status:** milestones M1–M5 are implemented, and M6 is under way: the USB stick
 > image (PRD 0008) is done, the HDMI console (0009) and USB keyboard and mouse (0010)
-> are next. Grazie boots on QEMU, turns on the MMU, and runs its shell as an
+> are next. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
 > unprivileged user program that reaches the kernel only through system calls. The same
 > code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
 > Desktop VM (started by UEFI through a small EFI loader). Still to do: checks on a real
 > Pi (M4, M6) and in a real Parallels VM (M5); all pass their tests under QEMU.
 
-## Why Grazie?
+## Why Heniek?
 
 Most real kernels are too big to read, and most toy kernels skip the interesting
-parts. Grazie aims for the middle: **small enough to understand completely, real
+parts. Heniek aims for the middle: **small enough to understand completely, real
 enough to teach how an OS works.**
 
 - **Educational first.** Every file opens with a gentle explanation of what it does
@@ -36,7 +36,7 @@ enough to teach how an OS works.**
 ## What it will look like
 
 ```
-Grazie 1a2b3c4 (EL1, timer 62500000 Hz)
+Heniek 1a2b3c4 (EL1, timer 62500000 Hz)
 MMU on
 Type 'help' for commands.
 > help
@@ -68,7 +68,7 @@ and compare it with the next.
 | **M2: Shell** | An interactive shell with line editing and built-in commands | Polled I/O, parsing, a command table, reading system registers (timer, CPU ID) |
 | **M3: Isolation** | The MMU is on, and the shell runs as an unprivileged user program that talks to the kernel through system calls | Page tables, memory protection, EL0 vs EL1, `svc`/`eret`, checking user pointers |
 | **M4: Metal** | The same OS boots on a real Raspberry Pi 4B | Board abstraction, real hardware clocks and caches, SD-card boot |
-| **M5: Parallels** | After a one-time setup, one command boots Grazie in a Parallels Desktop VM on a Mac | UEFI firmware, EFI applications (PE/COFF), boot services, ACPI tables |
+| **M5: Parallels** | After a one-time setup, one command boots Heniek in a Parallels Desktop VM on a Mac | UEFI firmware, EFI applications (PE/COFF), boot services, ACPI tables |
 | **M6: Stick, Screen and USB** *(planned)* | Boot a Pi 4 from a USB stick (written with Etcher, Raspberry Pi Imager, or one command on a Mac) and use it with an HDMI screen, a USB keyboard and a mouse | Partition tables and FAT; mailboxes and framebuffers; PCIe, xHCI rings, USB descriptors and hubs, HID reports |
 
 ## Design at a glance
@@ -97,7 +97,7 @@ drivers/   device drivers (the UART serial port)
 kernel/    the kernel's own logic: startup order, system calls, loading the shell
 lib/       small helpers shared by kernel and shell (printf, string functions)
 user/      the shell, which runs as a user program
-efi/       the EFI loader: how UEFI firmware (e.g. in Parallels) starts Grazie
+efi/       the EFI loader: how UEFI firmware (e.g. in Parallels) starts Heniek
 tests/     automated boot and shell tests
 tools/     helper scripts
 docs/      guided tour and diagrams
@@ -120,7 +120,7 @@ New to the code? Read these files in this order. The guided tour in
 9. [`kernel/user_loader.c`](kernel/user_loader.c) and [`cpu/usermode.S`](cpu/usermode.S): starting the shell at EL0
 10. [`user/shell.c`](user/shell.c) and [`user/commands.c`](user/commands.c): the shell
 11. [`user/syscalls.S`](user/syscalls.S), [`kernel/syscall.c`](kernel/syscall.c) and [`kernel/uaccess.c`](kernel/uaccess.c): system calls, from both sides
-12. [`efi/loader.c`](efi/loader.c) and [`efi/handoff.S`](efi/handoff.S): starting Grazie from UEFI firmware
+12. [`efi/loader.c`](efi/loader.c) and [`efi/handoff.S`](efi/handoff.S): starting Heniek from UEFI firmware
 13. [`Makefile`](Makefile): how it's all built and tested
 
 ## Building and running

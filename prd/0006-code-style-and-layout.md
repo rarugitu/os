@@ -7,7 +7,7 @@
 
 ## Summary
 
-Grazie is an **educational** project. The code is the main product, and people will
+Heniek is an **educational** project. The code is the main product, and people will
 read it to learn how an operating system works. This PRD sets the rules that make that
 pleasant: gentle, generous comments, one shallow and predictable directory layout,
 and a guided reading order. Every other PRD inherits these rules.
@@ -31,8 +31,8 @@ and a guided reading order. Every other PRD inherits these rules.
 no `include/`, no `arch/aarch64/…`. Headers live next to their `.c` files.
 
 ```
-grazie/
-├── README.md        Start here: what Grazie is, how to build and run it, and the reading order
+heniek/
+├── README.md        Start here: what Heniek is, how to build and run it, and the reading order
 ├── LICENSE
 ├── Makefile         All build, run and test commands (one file, heavily commented)
 ├── linker.ld        Memory layout of the kernel image (commented section by section)
@@ -101,7 +101,7 @@ grazie/
 /*
  * uart.c — PL011 serial port driver
  *
- * The UART (Universal Asynchronous Receiver/Transmitter) is how Grazie talks to
+ * The UART (Universal Asynchronous Receiver/Transmitter) is how Heniek talks to
  * you: every character you see and type travels through it. QEMU and the
  * Raspberry Pi both have an ARM PL011 UART, so one driver serves both boards;
  * only the base address differs (see board/<name>.h).
@@ -167,4 +167,4 @@ None at the moment.
 
 ## Changelog
 
-- 2026-12-13: Initial draft (from the decision that Grazie is educational: gentle comments and a shallow layout).
+- 2026-12-13: Initial draft (from the decision that Heniek is educational: gentle comments and a shallow layout).

@@ -4,7 +4,7 @@
  *
  * An "exception" on AArch64 is any event that makes the CPU stop what it's
  * doing and jump to the operating system: a crash (reading a bad address,
- * an undefined instruction), a breakpoint, and later in Grazie a system call
+ * an undefined instruction), a breakpoint, and later in Heniek a system call
  * from a user program. The CPU doesn't call a C function by name; instead
  * it jumps to a fixed offset inside a table whose address is in VBAR_EL1
  * (set by cpu/boot.S).
@@ -19,10 +19,10 @@
  *   0x600    a lower EL, 32-bit                          sync / IRQ / FIQ / SError
  *
  *   sync   = caused by the instruction itself (bad access, brk, svc, ...)
- *   IRQ/FIQ = interrupts from devices (Grazie keeps them masked)
+ *   IRQ/FIQ = interrupts from devices (Heniek keeps them masked)
  *   SError = "System Error", an asynchronous hardware error report
  *
- * Grazie uses only one slot for normal work: slot 8, "lower EL, 64-bit,
+ * Heniek uses only one slot for normal work: slot 8, "lower EL, 64-bit,
  * synchronous", which is how the user program enters the kernel (a system
  * call, or a forbidden action). It branches to user_exception_entry in
  * cpu/usermode.S.
@@ -75,7 +75,7 @@
     .balign VECTOR_TABLE_ALIGN      // see the constant's comment above
     .global exception_vectors
 exception_vectors:
-    /* 0x000: current EL with SP_EL0. Grazie's kernel never runs like this. */
+    /* 0x000: current EL with SP_EL0. Heniek's kernel never runs like this. */
     PANIC_SLOT 0                    // synchronous
     PANIC_SLOT 1                    // IRQ
     PANIC_SLOT 2                    // FIQ
@@ -92,7 +92,7 @@ exception_vectors:
     PANIC_SLOT 9                    // interrupts are masked: never expected
     PANIC_SLOT 10
     PANIC_SLOT 11
-    /* 0x600: from a lower EL in 32-bit mode. Grazie never runs 32-bit code. */
+    /* 0x600: from a lower EL in 32-bit mode. Heniek never runs 32-bit code. */
     PANIC_SLOT 12
     PANIC_SLOT 13
     PANIC_SLOT 14

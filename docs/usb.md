@@ -1,7 +1,7 @@
 # Booting a Raspberry Pi 4 from a USB stick
 
-Grazie can boot a Raspberry Pi 4B from a USB stick (or an SD card) written from one
-disk image, `grazie.img`. You don't need to format anything or copy files by hand: the
+Heniek can boot a Raspberry Pi 4B from a USB stick (or an SD card) written from one
+disk image, `heniek.img`. You don't need to format anything or copy files by hand: the
 image already is the finished disk (PRD 0008).
 
 ## What you need
@@ -10,7 +10,7 @@ image already is the finished disk (PRD 0008).
 - A USB stick. Any size from 64 MB up works, and everything on it will be erased.
 - A **3.3 V** USB-to-serial adapter (never 5 V), wired as in
   [`board/README.md`](../board/README.md). Until M6's screen and keyboard support
-  arrives (PRDs 0009 and 0010), the serial port is Grazie's only console.
+  arrives (PRDs 0009 and 0010), the serial port is Heniek's only console.
 
 ## 1. Build the image
 
@@ -18,21 +18,21 @@ image already is the finished disk (PRD 0008).
 make image BOARD=rpi4
 ```
 
-This writes `build/rpi4/grazie.img` (64 MiB) and `build/rpi4/grazie.img.zip` (about
+This writes `build/rpi4/heniek.img` (64 MiB) and `build/rpi4/heniek.img.zip` (about
 1.4 MiB). The first time, it also downloads the Pi's firmware and checks it against
 `board/rpi4-firmware.sha256`. CI builds the `.zip` on every push too (the
-`grazie-kernel` artifact), if you'd rather not build at all.
+`heniek-kernel` artifact), if you'd rather not build at all.
 
 ## 2. Write it to the stick
 
 Pick whichever you like. All three write the same bytes.
 
-**balenaEtcher** (macOS, Windows, Linux): *Flash from file* → `grazie.img` (or the
+**balenaEtcher** (macOS, Windows, Linux): *Flash from file* → `heniek.img` (or the
 `.zip`) → *Select target* → your stick → *Flash!*
 
 **Raspberry Pi Imager:** *Choose Device* → Raspberry Pi 4 → *Choose OS* → *Use Custom*
-→ `grazie.img` → *Choose Storage* → your stick → *Next*. Say *No* to "OS
-customisation": Grazie has no settings to customise.
+→ `heniek.img` → *Choose Storage* → your stick → *Next*. Say *No* to "OS
+customisation": Heniek has no settings to customise.
 
 **One command on a Mac:**
 
@@ -49,7 +49,7 @@ which you can also type yourself:
 ```sh
 diskutil list external                        # find your stick: /dev/diskN
 diskutil unmountDisk /dev/disk4
-sudo dd if=build/rpi4/grazie.img of=/dev/rdisk4 bs=4m   # rdisk: the fast "raw" device
+sudo dd if=build/rpi4/heniek.img of=/dev/rdisk4 bs=4m   # rdisk: the fast "raw" device
 sync
 diskutil eject /dev/disk4
 ```
@@ -79,7 +79,7 @@ bootloader once:
 You'll see the same as under QEMU:
 
 ```
-Grazie 23910dd (EL1, timer 54000000 Hz)
+Heniek 23910dd (EL1, timer 54000000 Hz)
 (started at EL2, dropped to EL1)
 MMU on: kernel memory is protected from user programs.
 Type 'help' for commands.
@@ -99,7 +99,7 @@ blinks, then some **short** ones, repeated. These are the ones you're most likel
 | 0, 4 | `start4.elf` not found | Was the image written completely? Write it again. |
 | 0, 7 | `kernel8.img` not found | As above. |
 | 2, 1 | The partition isn't FAT | Is it our image? Some tools "repair" sticks: write it again. |
-| 4, 4 | Unsupported board | Grazie's image is for the Pi 4B (and the Pi 400, untested). |
+| 4, 4 | Unsupported board | Heniek's image is for the Pi 4B (and the Pi 400, untested). |
 
 | What you see | What to check |
 |--------------|---------------|
@@ -113,7 +113,7 @@ blinks, then some **short** ones, repeated. These are the ones you're most likel
 `tools/make_disk_image.py` builds the image with the Python standard library only:
 
 - **sector 0:** an MBR partition table with one bootable FAT32 partition;
-- **1 MiB onwards:** a FAT32 file system called `GRAZIE`, holding the same files as
+- **1 MiB onwards:** a FAT32 file system called `HENIEK`, holding the same files as
   `make sdcard`'s folder.
 
 The boot ROM reads the bootloader from the EEPROM. The bootloader finds that partition

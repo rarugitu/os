@@ -1,6 +1,6 @@
 # user/ — the shell
 
-The shell is the program you talk to after Grazie boots. It reads what you
+The shell is the program you talk to after Heniek boots. It reads what you
 type, splits it into words and runs a built-in command.
 
 | File | What it does |

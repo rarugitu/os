@@ -2,7 +2,7 @@
  * uart.c — driver for the ARM PL011 UART (the serial console)
  *
  * A UART (Universal Asynchronous Receiver/Transmitter) sends bytes one bit
- * at a time over a wire, and receives them the same way. It's how Grazie
+ * at a time over a wire, and receives them the same way. It's how Heniek
  * talks to you: every character you see and type travels through it.
  * QEMU's "virt" machine and the Raspberry Pi both contain an ARM "PL011"
  * UART, so one driver serves both; only the address and the input clock

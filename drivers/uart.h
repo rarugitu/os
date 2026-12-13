@@ -1,7 +1,7 @@
 /*
  * uart.h — the serial console driver's interface
  *
- * Grazie talks to you through one serial port (a UART). These functions
+ * Heniek talks to you through one serial port (a UART). These functions
  * send and receive single bytes; kernel/console.c builds kprintf() on top.
  * The implementation is in drivers/uart.c.
  */

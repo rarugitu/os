@@ -1,5 +1,5 @@
 # boot_el2.txt — started at EL2 (like on a Raspberry Pi), the kernel drops to EL1 (BOOT-3, TST-7)
-< ^Grazie \S+ \(EL1, timer \d+ Hz\)$
+< ^Heniek \S+ \(EL1, timer \d+ Hz\)$
 < ^\(started at EL2, dropped to EL1\)$
 < ^> $
 > poweroff

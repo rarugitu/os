@@ -1,13 +1,13 @@
-# efi.txt — Grazie started by UEFI firmware through the EFI loader (PRD 0007 TST-10)
+# efi.txt — Heniek started by UEFI firmware through the EFI loader (PRD 0007 TST-10)
 #
-# QEMU runs edk2 (open-source UEFI firmware), which boots grazie.iso from a
+# QEMU runs edk2 (open-source UEFI firmware), which boots heniek.iso from a
 # virtual CD drive. The loader prints its messages on the firmware console
 # (QEMU's serial port, here), copies the kernel and hands over. From then on
-# it's the same Grazie as always, so the shell and the isolation must work.
+# it's the same Heniek as always, so the shell and the isolation must work.
 
-< ^Grazie EFI loader: starting Grazie on the serial port\.
+< ^Heniek EFI loader: starting Heniek on the serial port\.
 < ^Kernel copied to 40080000 \(\d+ bytes\)\. Handing over
-< ^Grazie \S+ \(EL1, timer \d+ Hz\)$
+< ^Heniek \S+ \(EL1, timer \d+ Hz\)$
 < ^MMU on: kernel memory is protected from user programs\.$
 < ^> $
 > fault kread

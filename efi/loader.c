@@ -1,5 +1,5 @@
 /*
- * loader.c — the EFI loader: from UEFI firmware to Grazie's kernel
+ * loader.c — the EFI loader: from UEFI firmware to Heniek's kernel
  *
  * On QEMU and the Raspberry Pi, something simply copies the kernel to its
  * address and jumps to it. A Parallels VM works like a modern PC instead:
@@ -197,7 +197,7 @@ static void print_free_memory(void)
 efi_status efi_main(efi_handle image, struct efi_system_table *table)
 {
     system_table = table;
-    print("\nGrazie EFI loader: starting Grazie on the serial port.\n");
+    print("\nHeniek EFI loader: starting Heniek on the serial port.\n");
     print("Its console is the VM's serial port, not this screen (docs/parallels.md).\n");
 
     /* 2. Is the UART where the board header says? Fail loudly if not. */

@@ -8,13 +8,13 @@ only the Python standard library (so a Mac needs no extra tools, PRD 0007
 HOST-3):
 
   esp.img     a 1.44 MB FAT12 image ("EFI System Partition") with that file,
-  grazie.iso  a CD-ROM image (ISO 9660) whose El Torito boot entry, marked
+  heniek.iso  a CD-ROM image (ISO 9660) whose El Torito boot entry, marked
               "EFI", is esp.img. Parallels' "install from image" wizard and
               QEMU's virtual CD drive both take it as it is.
 
 Usage:
   python3 tools/make_boot_image.py --efi build/parallels/BOOTAA64.EFI \\
-      --fat build/parallels/esp.img --iso build/parallels/grazie.iso
+      --fat build/parallels/esp.img --iso build/parallels/heniek.iso
 """
 
 import argparse
@@ -46,10 +46,10 @@ def dir_entry(name, attribute, cluster, size):
 def build_fat(efi_bytes):
     image = bytearray(TOTAL_SECTORS * SECTOR)
     # The boot sector with the BIOS Parameter Block, which describes the layout.
-    struct.pack_into("<3s8sHBHBHHBHHHII", image, 0, b"\xeb\x3c\x90", b"GRAZIE  ", SECTOR, 1,
+    struct.pack_into("<3s8sHBHBHHBHHHII", image, 0, b"\xeb\x3c\x90", b"HENIEK  ", SECTOR, 1,
                      RESERVED_SECTORS, FAT_COUNT, ROOT_ENTRIES, TOTAL_SECTORS, 0xF0,
                      SECTORS_PER_FAT, 18, 2, 0, 0)
-    struct.pack_into("<BBBI11s8s", image, 36, 0, 0, 0x29, 0x6772617A, b"GRAZIE     ",
+    struct.pack_into("<BBBI11s8s", image, 36, 0, 0, 0x29, 0x68656E69, b"HENIEK     ",
                      b"FAT12   ")
     image[510:512] = b"\x55\xaa"
 
@@ -121,7 +121,7 @@ def build_iso(fat_bytes):
     pvd = bytearray(ISO_SECTOR)
     pvd[0:8] = b"\x01CD001\x01\x00"
     pvd[8:40] = b" " * 32
-    pvd[40:72] = b"GRAZIE".ljust(32)
+    pvd[40:72] = b"HENIEK".ljust(32)
     pvd[80:88] = both_endian_32(total)
     pvd[120:124] = both_endian_16(1)
     pvd[124:128] = both_endian_16(1)
@@ -145,7 +145,7 @@ def build_iso(fat_bytes):
     iso[sector(TERMINATOR_SECTOR):sector(TERMINATOR_SECTOR) + 7] = b"\xffCD001\x01"
 
     # Boot catalog: a validation entry (with a checksum), then the boot entry.
-    validation = bytearray(struct.pack("<BB2x24sH2s", 1, PLATFORM_EFI, b"Grazie", 0, b"\x55\xaa"))
+    validation = bytearray(struct.pack("<BB2x24sH2s", 1, PLATFORM_EFI, b"Heniek", 0, b"\x55\xaa"))
     checksum = -sum(struct.unpack("<16H", validation)) & 0xFFFF
     struct.pack_into("<H", validation, 28, checksum)
     entry = struct.pack("<BBHBxHI20x", 0x88, 0, 0, 0, min(len(fat_bytes) // SECTOR, 0xFFFF),
