@@ -1,6 +1,6 @@
 # 0005 — Kernel/user isolation (MMU + EL0)
 
-- Status: Draft
+- Status: Implemented (M3)
 - Owner: @rarugitu
 - Milestone: M3 (Isolation)
 - Last updated: 2026-12-13
@@ -180,6 +180,17 @@ negative (`-1` EFAULT, `-2` EINVAL, `-3` ENOSYS). The kernel preserves every reg
 - A user program stuck in an endless loop hangs the system (D4). There's no timer interrupt to take control back.
 - The kernel can access user memory without restriction (no PAN on ARMv8.0). CHK-1 to CHK-3 are the only guard against kernel bugs here.
 
+## Implementation notes (M3)
+
+- `struct system_info` gained a `uart_base` field. The `fault dev` command needs a
+  device address to poke, and the shell can't include board headers.
+- `[user fault: …]` prints `FAR=-` for exceptions that aren't memory aborts (such as
+  `fault priv`), because FAR_EL1 then holds a stale value from an earlier fault.
+- The guard page is tested too: `make KERNEL_TEST=stack` recurses until the kernel
+  stack hits it, and the panic report names the guard page (`tests/crash_stack.txt`).
+- The page tables are a fixed pool of six 4 KiB tables in `.bss` (24 KiB: one L1, up
+  to four L2, one L3). On QEMU three are used.
+
 ## Open questions
 
 None at the moment.
@@ -189,3 +200,4 @@ None at the moment.
 - 2026-12-13: Initial draft.
 - 2026-12-13: Decided D1–D4. MMU-6 and MMU-7 are promoted to P0, and a known-limitations section was added.
 - 2026-12-13: Paths now follow 0006, and teaching-focus notes were added.
+- 2026-12-13: Implemented in M3; see the implementation notes.

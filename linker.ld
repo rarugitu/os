@@ -27,6 +27,9 @@
  * be executed ("W^X": write XOR execute). Constants share the code's pages:
  * giving them their own page would cost up to 4 KiB of padding in the image.
  *
+ * User memory (M3) is a separate 2 MiB block at USER_BASE, also passed in
+ * by the Makefile; the shell is linked to run there by user/user.ld.
+ *
  * Symbols defined here (like __bss_start) are just addresses; C and
  * assembly code can use them to find these places.
  *
@@ -83,6 +86,16 @@ SECTIONS
     __kernel_stack_top = .;    /* the stack starts here and grows down */
 
     __kernel_end = .;
+
+    __user_base = USER_BASE;   /* where the shell runs (see kernel/user_loader.c) */
+
+    /* Safety checks, done by the linker: a wrong USER_BASE for a new board
+     * fails the build instead of silently weakening isolation (cpu/mmu.c
+     * maps the user area as one 2 MiB block, which would otherwise
+     * replace part of the kernel's mappings). */
+    ASSERT(USER_BASE % 0x200000 == 0, "USER_BASE must be 2 MiB aligned")
+    ASSERT(USER_BASE >= (__kernel_start - __kernel_start % 0x200000) + 0x200000,
+           "USER_BASE must be above the kernel's 2 MiB block")
 
     /* Bookkeeping sections the compiler adds that we don't need at run time. */
     /DISCARD/ : {

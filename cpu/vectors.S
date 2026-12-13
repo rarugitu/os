@@ -22,27 +22,21 @@
  *   IRQ/FIQ = interrupts from devices (Grazie keeps them masked)
  *   SError = "System Error", an asynchronous hardware error report
  *
- * In this version every slot means "the kernel hit something unexpected",
- * so all 16 slots save the registers and call exception_panic() in
- * cpu/exceptions.c, which prints everything it knows and halts (EXC-2/3).
+ * Grazie uses only one slot for normal work: slot 8, "lower EL, 64-bit,
+ * synchronous", which is how the user program enters the kernel (a system
+ * call, or a forbidden action). It branches to user_exception_entry in
+ * cpu/usermode.S.
  *
- * Read next: cpu/exceptions.c.
+ * Every other slot means "the kernel hit something unexpected": it saves
+ * the registers and calls exception_panic() in cpu/exceptions.c, which
+ * prints everything it knows and halts (EXC-2/3).
+ *
+ * Read next: cpu/exceptions.c, then cpu/usermode.S.
  * Reference: Arm ARM, D1.10 "Exception entry" and D1.10.2 "Exception vectors".
  */
 
-/*
- * The layout of a saved register set (a "trap frame"). It must match
- * struct trap_frame in cpu/exceptions.h exactly.
- *   x0 ... x30  31 registers x 8 bytes = 248 bytes, at offsets 0 .. 240
- *   sp          the stack pointer at the moment of the exception
- *   elr         ELR_EL1: address of the instruction that caused it
- *   spsr        SPSR_EL1: the CPU state (level, interrupt masks) at that time
- * 34 x 8 = 272 bytes, a multiple of 16 as the stack pointer requires.
- */
-.equ FRAME_SP,   248
-.equ FRAME_ELR,  256
-.equ FRAME_SPSR, 264
-.equ FRAME_SIZE, 272
+/* The trap-frame layout (FRAME_*) and the SAVE_X0_TO_X30 macro. */
+#include "cpu/exceptions.h"
 
 /* The table must start on a 2 KiB boundary: the CPU ignores the low 11 bits
  * of VBAR_EL1. Each of the 16 slots is 128 bytes (32 instructions). */
@@ -91,9 +85,11 @@ exception_vectors:
     PANIC_SLOT 5
     PANIC_SLOT 6
     PANIC_SLOT 7
-    /* 0x400: from a lower EL in 64-bit mode. Not used before M3. */
-    PANIC_SLOT 8
-    PANIC_SLOT 9
+    /* 0x400: from a lower EL in 64-bit mode: the user program.
+     * Synchronous = a system call or a fault: hand it to cpu/usermode.S. */
+    .balign VECTOR_SLOT_SIZE
+    b       user_exception_entry
+    PANIC_SLOT 9                    // interrupts are masked: never expected
     PANIC_SLOT 10
     PANIC_SLOT 11
     /* 0x600: from a lower EL in 32-bit mode. Grazie never runs 32-bit code. */
@@ -110,22 +106,7 @@ exception_vectors:
  */
 panic_entry:
     sub     sp, sp, #FRAME_SIZE     // make room for the frame
-    stp     x0, x1, [sp, #0]        // stp = "store pair": two registers at once
-    stp     x2, x3, [sp, #16]
-    stp     x4, x5, [sp, #32]
-    stp     x6, x7, [sp, #48]
-    stp     x8, x9, [sp, #64]
-    stp     x10, x11, [sp, #80]
-    stp     x12, x13, [sp, #96]
-    stp     x14, x15, [sp, #112]
-    stp     x16, x17, [sp, #128]
-    stp     x18, x19, [sp, #144]
-    stp     x20, x21, [sp, #160]
-    stp     x22, x23, [sp, #176]
-    stp     x24, x25, [sp, #192]
-    stp     x26, x27, [sp, #208]
-    stp     x28, x29, [sp, #224]
-    str     x30, [sp, #240]
+    SAVE_X0_TO_X30                  // (macro in cpu/exceptions.h)
     mrs     x1, tpidr_el1           // the real x0 we parked earlier...
     str     x1, [sp, #0]            // ...overwrites the slot number in the frame
     mrs     x1, sp_el0              // the real sp at the time of the crash

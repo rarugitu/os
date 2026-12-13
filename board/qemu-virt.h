@@ -16,6 +16,7 @@
  *   0x0900_0000  PL011 UART: the serial console
  *   0x4000_0000  start of RAM (128 MiB with -m 128M)
  *   0x4008_0000  Grazie's kernel image is loaded here (see linker.ld)
+ *   0x4020_0000  user memory: the shell runs here (2 MiB, from M3)
  *   0x4800_0000  end of RAM: nothing is here, so accessing it faults
  */
 #ifndef BOARD_QEMU_VIRT_H
@@ -27,6 +28,11 @@
 /* The UART's input clock in Hz (QEMU's "apb-pclk" is 24 MHz). Used to work
  * out the baud-rate divisor; QEMU ignores the baud rate anyway. */
 #define BOARD_UART_CLOCK 24000000UL
+
+/* The device area the MMU maps for the kernel (M3): one 2 MiB block
+ * holding the UART. Must be a multiple of 2 MiB and 2 MiB aligned. */
+#define BOARD_DEVICE_BASE 0x09000000UL
+#define BOARD_DEVICE_SIZE 0x00200000UL
 
 /* RAM: where it starts and how big it is. */
 #define BOARD_RAM_BASE 0x40000000UL

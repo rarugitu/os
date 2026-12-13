@@ -93,7 +93,12 @@ in_el1:
      * off, caches off. (M3 turns the MMU on later, from C.) */
     ldr     x1, =SCTLR_EL1_RESERVED_ONES
     msr     sctlr_el1, x1
-    isb                             // make sure the new setting is in effect
+    /* Two more registers whose start-up value is "unknown" on real chips.
+     * Zero means: user programs (EL0) may not use the timer registers
+     * (CNTKCTL_EL1) or the performance counters (PMUSERENR_EL0). */
+    msr     cntkctl_el1, xzr
+    msr     pmuserenr_el0, xzr
+    isb                             // make sure the new settings are in effect
 
     /* ---- Step 4: a stack (BOOT-4) ------------------------------------
      * C functions keep local variables and return addresses on the stack.

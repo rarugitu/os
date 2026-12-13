@@ -92,6 +92,11 @@ static inline unsigned int current_el(void)
 #define ESR_EC_SHIFT 26
 #define ESR_EC_MASK  0x3f
 
+/* Exception Classes Grazie handles specially. */
+#define EC_SVC_AARCH64             0x15 /* a system call (`svc`) from 64-bit code */
+#define EC_INSTRUCTION_ABORT_LOWER 0x20 /* EL0 fetched code from a forbidden address */
+#define EC_DATA_ABORT_LOWER        0x24 /* EL0 read or wrote a forbidden address */
+
 static inline unsigned int esr_exception_class(uint64_t esr)
 {
     return (unsigned int)((esr >> ESR_EC_SHIFT) & ESR_EC_MASK);

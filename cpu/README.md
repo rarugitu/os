@@ -7,8 +7,11 @@ everything that needs special CPU instructions or system registers.
 |------|--------------|
 | `boot.S` | **Start here.** The first code that runs: parks extra cores, drops from EL2 to EL1, sets up the stack, zeroes `.bss`, installs the vectors and calls `kmain()`. |
 | `vectors.S` | The exception vector table: where the CPU jumps when something unusual happens. |
-| `exceptions.c` / `.h` | Turns an exception into a readable register dump. |
+| `exceptions.c` / `.h` | Sends user-program exceptions to the system calls or the fault handler; turns kernel exceptions into a readable register dump. |
+| `mmu.c` / `.h` | Page tables and turning the MMU on: what the kernel and the shell may touch (M3). |
+| `usermode.S` | Crossing between EL1 and EL0: `enter_user()` and the system-call entry (M3). |
 | `cpu.h` | `read_sysreg()` / `write_sysreg()` and other small helpers. |
 
 How it connects: `boot.S` calls `kmain()` in [`kernel/main.c`](../kernel/main.c).
-When anything goes wrong later, the CPU comes back here through `vectors.S`.
+When anything goes wrong later, or the shell makes a system call, the CPU
+comes back here through `vectors.S`.

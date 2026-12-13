@@ -1,6 +1,6 @@
 # 0003 — Build, test & CI
 
-- Status: Draft
+- Status: Implemented (M1–M3)
 - Owner: @rarugitu
 - Milestone: M1–M3
 - Last updated: 2026-12-13

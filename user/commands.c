@@ -40,6 +40,7 @@
 
 #include "user/shell.h"
 #include "user/syscalls.h"
+#include "lib/string.h"
 
 #define PEEK_DEFAULT_BYTES 64
 #define PEEK_MAX_BYTES     4096
@@ -162,7 +163,8 @@ static int command_peek(int argc, char **argv)
         return 1;
     }
     if (address % 4 != 0) {
-        /* With the MMU off, memory is "Device" memory: unaligned reads fault. */
+        /* We read whole 32-bit words, which must be 4-byte aligned on device
+         * memory (and in M1/M2, when the MMU was off, on all memory). */
         printf("peek: ADDR must be a multiple of 4\n");
         return 1;
     }
@@ -177,6 +179,79 @@ static int command_peek(int argc, char **argv)
     }
     return 0;
 }
+
+/*
+ * fault KIND: deliberately break the rules, to watch the kernel/user
+ * isolation work (PRD 0005 SHU-4). Every kind makes the CPU raise an
+ * exception. The kernel reports it, restarts the shell, and keeps running.
+ * If any of the "isolation is broken" lines ever prints, something is wrong.
+ */
+static int command_fault(int argc, char **argv)
+{
+    struct system_info info;
+    if (argc != 2 || sys_info(&info) != 0) {
+        return print_usage(find_command("fault"));
+    }
+    volatile uint32_t *kernel = (volatile uint32_t *)info.kernel_base;
+    const char *kind = argv[1];
+
+    if (strcmp(kind, "kread") == 0) {
+        printf("Reading kernel memory at %p...\n", (void *)kernel);
+        printf("read %x: isolation is broken!\n", *kernel);
+    } else if (strcmp(kind, "kwrite") == 0) {
+        printf("Writing kernel memory at %p...\n", (void *)kernel);
+        *kernel = 0;
+        printf("wrote it: isolation is broken!\n");
+    } else if (strcmp(kind, "kexec") == 0) {
+        printf("Jumping into kernel code at %p...\n", (void *)kernel);
+        ((void (*)(void))info.kernel_base)();
+        printf("it ran: isolation is broken!\n");
+    } else if (strcmp(kind, "priv") == 0) {
+        printf("Reading SCTLR_EL1, a kernel-only register...\n");
+        __asm__ volatile("mrs x0, sctlr_el1" ::: "x0");
+        printf("it worked: isolation is broken!\n");
+    } else if (strcmp(kind, "dev") == 0) {
+        printf("Reading the UART's registers at %p directly...\n", (void *)info.uart_base);
+        printf("read %x: isolation is broken!\n", *(volatile uint32_t *)info.uart_base);
+    } else {
+        return print_usage(find_command("fault"));
+    }
+    return 1;
+}
+
+#ifdef TEST_SYSCALLS
+/*
+ * sctest: call the kernel with bad arguments on purpose and print what it
+ * answers. Built only for tests (make TEST_SYSCALLS=1); tests/syscalls.txt
+ * checks the results (PRD 0003 TST-9).
+ */
+#define BAD_HUGE_ADDRESS 0xfffffffffffffff0UL /* near the top of 64-bit space */
+
+static void sctest_line(const char *what, long result)
+{
+    printf("sctest: %s = %ld\n", what, result);
+}
+
+static int command_sctest(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    struct system_info info;
+    sys_info(&info);
+    uint64_t user_end = info.user_base + info.user_size;
+
+    sctest_line("write(valid)", sys_call(SYSCALL_WRITE, (uint64_t)"ok\n", 3));
+    sctest_line("write(kernel address)", sys_call(SYSCALL_WRITE, info.kernel_base, 16));
+    sctest_line("write(past end of user memory)", sys_call(SYSCALL_WRITE, user_end - 8, 16));
+    sctest_line("write(wrapping length)", sys_call(SYSCALL_WRITE, BAD_HUGE_ADDRESS, 32));
+    sctest_line("read(kernel address)", sys_call(SYSCALL_READ, info.kernel_base, 1));
+    sctest_line("sysinfo(kernel address)", sys_call(SYSCALL_SYSINFO, info.kernel_base, 0));
+    sctest_line("sysinfo(device address)", sys_call(SYSCALL_SYSINFO, info.uart_base, 0));
+    sctest_line("power(7)", sys_call(SYSCALL_POWER, 7, 0));
+    sctest_line("syscall 99", sys_call(99, 0, 0));
+    return 0;
+}
+#endif
 
 static int command_reboot(int argc, char **argv)
 {
@@ -203,6 +278,10 @@ const struct command commands[] = {
     {"uptime", "uptime", "seconds since boot", command_uptime},
     {"info", "info", "CPU and system information", command_info},
     {"peek", "peek ADDR [N]", "hexdump N bytes (default 64) at ADDR", command_peek},
+    {"fault", "fault KIND", "break a rule: kread kwrite kexec priv dev", command_fault},
+#ifdef TEST_SYSCALLS
+    {"sctest", "sctest", "test the kernel's system-call checks", command_sctest},
+#endif
     {"reboot", "reboot", "restart the machine", command_reboot},
     {"poweroff", "poweroff", "switch the machine off", command_poweroff},
 };
