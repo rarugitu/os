@@ -1,4 +1,4 @@
-# 0009 — A console on the HDMI screen
+# 0009 — A console on the screen: HDMI on the Pi, the window in Parallels
 
 - Status: Draft
 - Owner: @rarugitu
@@ -19,9 +19,15 @@ the VideoCore GPU. It then draws text into the framebuffer, character by charact
 bitmap font. Keyboard input comes in 0010. Until then, you type over serial and the
 screen mirrors it.
 
+**In Parallels too** (D5): the same console appears in the VM's window. There, the
+framebuffer comes from the UEFI firmware instead of a GPU mailbox: the EFI loader asks the
+firmware's **Graphics Output Protocol (GOP)** for it before saying goodbye, and hands the
+details to the kernel in a small **boot info** record. Everything after that (text, font,
+scrolling, colours) is the same code as on the Pi.
+
 Teaching chapter: how a CPU talks to a co-processor (mailbox messages), what a
 framebuffer is, drawing text from a font, and why caches matter when another device reads
-your memory.
+your memory. And how a boot loader passes what it learned on to the kernel.
 
 ## Goals
 
@@ -31,14 +37,20 @@ your memory.
   still tells you what went wrong.
 - The screen code is small and readable: the mailbox, the framebuffer, and text drawing
   in about 450 lines plus the font.
-- CI checks what's on the screen, not only the serial output, under QEMU `raspi4b`.
+- In a Parallels VM, the same console appears in the VM's window (PAR-1 to PAR-6).
+- CI checks what's on the screen, not only the serial output: under QEMU `raspi4b` (the
+  mailbox path) and under QEMU `virt` with UEFI firmware and a simple framebuffer (the GOP
+  path).
 
 ## Non-goals
 
 - Graphics beyond text and the mouse pointer (0010): no windows, images or colours
   per character (beyond the accent colours, D4).
-- Screens on QEMU `virt` and Parallels. They stay serial-only; their console has no screen
-  part (SCR-8).
+- A screen on QEMU `virt` started without UEFI (`make run`): there's no firmware to ask
+  for a framebuffer, so it stays serial-only (SCR-8). Started through the EFI loader with
+  UEFI firmware, it gets the GOP screen like Parallels (TST-24).
+- A driver for Parallels' own graphics device (virtio-gpu, or "Parallels Video"). Heniek
+  only writes into the framebuffer the firmware set up, and leaves the device alone.
 - Unicode. The font covers printable ASCII (0x20–0x7E); other bytes show as a box.
 - ANSI escape sequences. Heniek's line editor only prints `\b \b`, `\r` and `\n` today, so
   the screen understands those and nothing more.
@@ -94,6 +106,34 @@ kprintf / SYSCALL_WRITE
 - **Mapping:** the framebuffer is mapped in the kernel's page tables as normal non-cacheable,
   kernel read/write, never executable, and never reachable from EL0.
 
+## The screen in Parallels: from GOP to the kernel
+
+```
+EFI loader (efi/loader.c), before ExitBootServices
+  ├─ LocateProtocol(GOP) → current mode: width, height, pixels per line, pixel format,
+  │                        framebuffer address and size
+  ├─ picks the largest mode up to 1920×1080 (SetMode), if it's bigger than the current one
+  └─ writes a boot info record at a fixed page just below the kernel:
+       "HENIEKBI", version, framebuffer (address, size, width, height, stride, format),
+       PCIe (ECAM address and buses, for 0010)
+        ↓ x0 = the record's address, as the kernel is entered
+kernel: cpu/boot.S keeps x0 → kmain(boot_info) → checks the address and the magic
+  └─ drivers/framebuffer.c: on boards with BOARD_SCREEN_FROM_BOOT_INFO, takes the
+     framebuffer from the record instead of asking the GPU mailbox
+```
+
+- **Why a record at a fixed address:** the kernel can't call UEFI (the firmware is gone
+  after ExitBootServices), so the loader writes down what it learned. A fixed page just
+  below `KERNEL_BASE` (claimed with `AllocateAddress`, like the kernel's own memory) is the
+  simplest place both sides can agree on. The kernel only reads it if `x0` holds exactly
+  that address **and** the record starts with the magic `HENIEKBI`. On the Pi and with
+  `make run`, `x0` holds the device tree's address instead, so the check fails and nothing
+  changes there.
+- **What Parallels is known to offer** (other projects' reports, to be confirmed with the
+  loader's probe, V7): a GOP framebuffer that keeps working after ExitBootServices (Linux's
+  `efifb` and FreeBSD use it), and possibly only one mode, 1024×768 (64 rows × 128 columns
+  of 8×16 text). The VM's default graphics device is a virtio-gpu, which we don't touch.
+
 ## Requirements
 
 | ID | Priority | Requirement |
@@ -105,10 +145,21 @@ kprintf / SYSCALL_WRITE
 | SCR-5 | P0 | `kernel/console.c` sends every character to both the UART and the screen. The banner, `kprintf`, `SYSCALL_WRITE`, `fault` reports and crash dumps all appear on both. |
 | SCR-6 | P0 | The screen starts early in `kmain`, right after the UART, so boot messages and early crashes show. The MMU-off part of the boot only uses the UART. |
 | SCR-7 | P1 | The screen shows a visible cursor (an underline at the input position), so you can see where typing goes. |
-| SCR-8 | P0 | Boards without a screen (`qemu-virt`, `parallels`) build no screen code: `BOARD_HAS_SCREEN` is `0`, and their size and behaviour don't change. |
+| SCR-8 | P0 | Boards without a screen source (`qemu-virt` started with `make run`) keep working serial-only, unchanged. Screen code is built only for boards with `BOARD_HAS_SCREEN` (`rpi4`, `parallels`, and `qemu-virt` when tested through the EFI loader). |
 | SCR-9 | P1 | `info` shows the screen: `Screen : 1920x1080, 32 bpp, 240x67 characters` (or `none`). |
 | SCR-10 | P1 | `board/rpi4-config.txt` adds `hdmi_force_hotplug=1` (a screen switched on after boot still works) and `disable_splash=1`. Each line is commented. |
 | SCR-11 | P1 | Colours (D4): light grey on black. The banner, `[user fault ...]` lines and crash dumps are drawn in colour, switched by a kernel-only call (`screen_set_colour()`), not by ANSI codes. Serial output is unchanged. |
+
+### Parallels (the GOP path)
+
+| ID | Priority | Requirement |
+|----|----------|-------------|
+| PAR-1 | P0 | The EFI loader finds GOP (`LocateProtocol`) before ExitBootServices and reads the current mode. If a mode larger than the current one and at most 1920×1080 exists, it switches to the largest such mode. |
+| PAR-2 | P0 | The loader writes a **boot info** record (`efi/boot_info.h`, shared with the kernel) on a page it claims just below `KERNEL_BASE`: magic `HENIEKBI`, a version, the framebuffer's address, size, width, height, pixels per line and pixel format, and (for 0010) the PCIe ECAM address and bus range from ACPI MCFG. It enters the kernel with `x0` = the record's address. |
+| PAR-3 | P0 | `cpu/boot.S` keeps `x0` until `kmain`. The kernel uses the record only if `x0` is the expected address and the magic and version match; otherwise it behaves as if there were no record. |
+| PAR-4 | P0 | The screen driver takes the framebuffer from the record on boards that say so (`BOARD_SCREEN_FROM_BOOT_INFO`), handles both RGBX and BGRX pixels, and treats "bit masks" or "BLT only" as "no screen". The mapping rules of SCR-3 apply. |
+| PAR-5 | P0 | No GOP, or no usable mode: the loader says so on the VM window, writes "no framebuffer" in the record, and the kernel runs serial-only. |
+| PAR-6 | P1 | The loader's own messages stay as they are; the kernel clears the screen when it takes it over, so the window then shows only Heniek's console. `docs/parallels.md` changes from "the window shows nothing" to "the window is the console". |
 
 ### Testing
 
@@ -117,14 +168,18 @@ kprintf / SYSCALL_WRITE
 | TST-15 | P0 | Under QEMU `raspi4b` (which emulates the mailbox framebuffer), the test runner reads the screen. `tests/run.py` gets a new step, `? <regex>`. It asks QEMU's monitor for a `screendump` and turns the pixels back into text by matching each 8×16 cell against the same font (`tools/screen_text.py`, exact match, no OCR). The regex must match one of the screen's lines. |
 | TST-16 | P0 | `tests/screen.txt` checks that the banner, a shell command's output and a `fault` report show up on the screen. It also checks that 80 lines of output scroll, with the last line at the bottom. |
 | TST-17 | P1 | A test kernel (`KERNEL_TEST=noscreen`) makes the mailbox reply fail, and checks that the kernel says "no screen" and the serial shell still works. |
+| TST-24 | P0 | The GOP path under QEMU `virt` with UEFI firmware (edk2) and `-device ramfb` (a plain framebuffer, like Parallels'): `tests/efi_screen.txt` checks the banner, a command's output and scrolling on the screen with the same `? <regex>` steps as TST-15. |
 
 ## Acceptance criteria
 
 - On a Pi 4B booted from the 0008 stick, with a 1080p monitor: the banner, the prompt, and
   everything typed over serial appear on the screen. A `fault kread` report appears on both.
 - With no monitor attached, the Pi still boots and the serial shell works.
-- CI: `tests/screen.txt` passes under QEMU `raspi4b`, on both toolchains. The `qemu-virt`
-  and `parallels` builds don't grow.
+- In a Parallels VM: the banner, the prompt and everything typed over the serial socket
+  appear in the VM's window; `fault kread` reports appear there too.
+- CI: `tests/screen.txt` passes under QEMU `raspi4b` and `tests/efi_screen.txt` under QEMU
+  `virt` + edk2 + `ramfb`, on both toolchains. The `qemu-virt` kernel run with `make run`
+  doesn't change.
 - `make size`, `make loc` and `make lint` pass (M6 budgets, 0008 D6).
 
 ## Technical notes
@@ -165,6 +220,7 @@ kprintf / SYSCALL_WRITE
 | D2 | Font | **Spleen 8×16** (BSD 2-clause, compatible with MIT; its notice is kept in `lib/font.c`). Drawn 2×2 on screens wider than 2,000 pixels. | 2026-12-13 |
 | D3 | Resolution | **The mode the firmware negotiated with the monitor** (tag `0x0004_0003`), or **1280×720** when it reports none. | 2026-12-13 |
 | D4 | Colours | **Light grey on black, with the banner and fault and crash lines in colour**, through a kernel-only colour switch, not ANSI codes (SCR-11). | 2026-12-13 |
+| D5 | Parallels | **The console also appears in the Parallels window**, in M6, at the owner's request. The framebuffer comes from the firmware's GOP through the EFI loader and a boot info record. The loader's budget rises to 6 KiB (0008 D8). | 2026-12-13 |
 
 ## Open questions
 
@@ -181,6 +237,13 @@ None. Q1–Q3 became D2–D4.
 - [ ] V4: QEMU `raspi4b` honours the property tags we send (size, depth, pixel order), and
   `screendump` writes the same pixels we drew.
 - [ ] V5: How long a full-screen redraw takes on the real Pi (target: under 20 ms).
+- [ ] V6: Under QEMU + edk2 + `ramfb`, the loader's probe (`LOADER_DEBUG=1`) sees GOP
+  with 640×480, 800×600 and 1024×768 in BGRX, and the framebuffer at `0x4F11_0000`
+  (checked 2026-12-13). Still to check: that `ramfb` keeps showing it after ExitBootServices.
+- [ ] V7: In Parallels: run `make parallels LOADER_DEBUG=1` and record the probe's report
+  (GOP modes, pixel format, framebuffer address). Then check that the GOP framebuffer
+  stays on the window after ExitBootServices, with the VM's default video device. If it
+  doesn't, `docs/parallels.md` says which video setting to change.
 
 ## References
 
@@ -188,6 +251,9 @@ None. Q1–Q3 became D2–D4.
   codes.
 - `raspberrypi/firmware` and `raspberrypi/documentation`: `config.txt` HDMI options.
 - Spleen font (BSD 2-clause), Terminus font (OFL): licences and glyph data.
+- UEFI Specification 2.10, section 12.9: the Graphics Output Protocol.
+- FreeBSD and Parallels forum reports on Parallels ARM VMs: a single 1024×768 GOP mode,
+  and `efifb` working when the virtio-gpu driver is kept away.
 - Arm ARM, "Memory types and attributes": normal non-cacheable vs device memory, and cache
   maintenance by address (`dc cvac`, `dc ivac`).
 
@@ -195,3 +261,5 @@ None. Q1–Q3 became D2–D4.
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5).
 - 2026-12-13: Q&A: decided D2–D4 (font, resolution, colours).
+- 2026-12-13: Added the Parallels window as a second screen (D5, PAR-1 to PAR-6, TST-24),
+  through GOP and a boot info record from the EFI loader.

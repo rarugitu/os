@@ -62,7 +62,11 @@ The loader checks what it can before handing over, and says so on the VM's scree
 | Nothing from Heniek at all | The VM didn't boot the ISO | Check that CD/DVD is first in the boot order and that the ISO is attached |
 | `make parallels` says the serial socket didn't appear | The VM isn't running, or its serial port isn't the socket | Start the VM and check step 3 above |
 
-`make parallels LOADER_DEBUG=1` makes the loader also list the free memory ranges on every boot.
+`make parallels LOADER_DEBUG=1` builds a loader that first prints a report of the machine:
+the ACPI tables, the screen modes (GOP), every PCI device, and what's plugged into the USB
+controller, then the free memory ranges. It appears on the VM's window **and** in the
+`make parallels` terminal, so you can copy it. (Run `make parallels` again without
+`LOADER_DEBUG` to go back to the normal loader; type `reboot` in Heniek to boot it.)
 
 ## Other ways to run Heniek on a Mac
 

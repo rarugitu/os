@@ -40,7 +40,8 @@ at an address" style of QEMU and the Pi.
 
 - A console in the Parallels **window** (framebuffer text plus a USB keyboard driver). Input
   and output stay on the serial port; the window only shows a short "connect here" message.
-  A screen console could be a later PRD.
+  A screen console could be a later PRD. *(Update: it's now part of M6, in PRDs 0009 and
+  0010.)*
 - Reading ACPI tables **in the kernel**, or interpreting AML. Board facts stay compile-time
   constants in `board/parallels.h`, as on the other boards (the loader only *checks* them).
 - Disks, network, USB, virtio, multiple cores, interrupts.
@@ -185,8 +186,9 @@ contains `user.bin`.
 - **Size:** the loader is 3.9 KiB without the kernel, about 1.5 KiB of which is
   `lib/printf.c`. That leaves little room under the 4 KiB budget (D4).
 - **Not done:** HOST-4 (`prlctl` automation for Pro/Business) can't be tested without
-  those editions, so `make parallels-setup` only prints the steps. EFI-8's debug mode lists
-  only free memory, not the ACPI tables. `make test BOARD=parallels` runs only the boot
+  those editions, so `make parallels-setup` only prints the steps. EFI-8's debug mode at first
+  listed only free memory; M6 added `efi/probe.c`, which lists the ACPI tables, screen
+  modes, PCI devices and USB ports too. `make test BOARD=parallels` runs only the boot
   and isolation cases (HOST-5), and was tested against a fake serial socket, not a real VM.
 - **`board/psci.c`:** the PSCI code from `board/qemu-virt.c` is now shared with Parallels.
   Each board header picks the conduit with `BOARD_PSCI_USES_SMC`.

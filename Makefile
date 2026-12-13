@@ -20,7 +20,8 @@
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
-#   LOADER_DEBUG=1            the EFI loader prints the free memory ranges
+#   LOADER_DEBUG=1            the EFI loader runs efi/probe.c first: it reports the
+#                             ACPI tables, screen modes, PCI and USB devices
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -58,7 +59,9 @@ else
   LINE_BUDGET := 5500
 endif
 # The EFI loader (PRD 0007), not counting the kernel it carries.
-LOADER_BUDGET := 4096
+# The EFI loader, without the kernel inside it: 4 KiB in M5, 6 KiB from M6
+# on, for the Parallels screen and USB support (PRD 0008 D8).
+LOADER_BUDGET := $(if $(filter M5,$(MILESTONE)),4096,6144)
 
 # ---------------------------------------------------------------------------
 # Toolchain: which compiler, linker and helpers to use (BLD-1)
@@ -70,6 +73,7 @@ ifeq ($(TOOLCHAIN),llvm)
   LD      := ld.lld
   OBJCOPY := llvm-objcopy
   SIZE    := llvm-size
+  READELF := llvm-readelf
 else ifeq ($(TOOLCHAIN),gnu)
   # GCC needs a separate cross compiler per target; CROSS is its name prefix.
   # On an ARM64 Linux machine the native tools work too: make TOOLCHAIN=gnu CROSS=
@@ -78,6 +82,7 @@ else ifeq ($(TOOLCHAIN),gnu)
   LD      := $(CROSS)ld
   OBJCOPY := $(CROSS)objcopy
   SIZE    := $(CROSS)size
+  READELF := $(CROSS)readelf
 else
   $(error TOOLCHAIN must be llvm or gnu)
 endif
@@ -211,7 +216,8 @@ EFI_SRCS := \
 	efi/loader.c \
 	efi/handoff.S \
 	lib/printf.c \
-	lib/string.c
+	lib/string.c \
+	$(if $(LOADER_DEBUG),efi/probe.c)
 EFI_ELF  := $(BUILD)/efi-loader.elf
 EFI_APP  := $(BUILD)/BOOTAA64.EFI
 ESP_IMG  := $(BUILD)/esp.img
@@ -252,14 +258,31 @@ $(BUILD)/user-side/%.o: %.S Makefile
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
 # The EFI loader's files also need the kernel's and the shell's addresses.
+#
+# UEFI loads the loader at whatever address it likes, and the loader has no
+# relocation table, so its code must never contain an absolute address: it
+# reaches everything PC-relatively. Compilers like to turn a switch into a
+# table of addresses (a "jump table" or "lookup table"); these flags forbid
+# that, and the check after linking ($(EFI_ELF)) catches anything else.
 EFI_CFLAGS := $(CFLAGS) -DKERNEL_BASE_ADDRESS=$(KERNEL_BASE)UL -DUSER_BASE_ADDRESS=$(USER_BASE)UL \
-              $(if $(LOADER_DEBUG),-DLOADER_DEBUG)
+              $(if $(LOADER_DEBUG),-DLOADER_DEBUG) -fno-jump-tables \
+              $(if $(filter gnu,$(TOOLCHAIN)),-fno-tree-switch-conversion)
 
-$(BUILD)/efi-side/%.o: %.c Makefile
+# LOADER_DEBUG changes what the loader contains, but it's a command-line
+# setting, not a file, so make can't see it change. This little file holds
+# its current value and is rewritten only when the value changes: the
+# loader's files depend on it, so switching LOADER_DEBUG rebuilds them.
+EFI_SETTINGS := $(BUILD)/efi-side/settings.txt
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+  $(shell mkdir -p $(BUILD)/efi-side && echo 'LOADER_DEBUG=$(LOADER_DEBUG)' | \
+          cmp -s - $(EFI_SETTINGS) || echo 'LOADER_DEBUG=$(LOADER_DEBUG)' > $(EFI_SETTINGS))
+endif
+
+$(BUILD)/efi-side/%.o: %.c Makefile $(EFI_SETTINGS)
 	@mkdir -p $(dir $@)
 	$(CC) $(EFI_CFLAGS) -MMD -c $< -o $@
 
-$(BUILD)/efi-side/%.o: %.S Makefile
+$(BUILD)/efi-side/%.o: %.S Makefile $(EFI_SETTINGS)
 	@mkdir -p $(dir $@)
 	$(CC) $(EFI_CFLAGS) -MMD -c $< -o $@
 
@@ -295,9 +318,19 @@ $(BUILD)/efi-side/efi/kernel_image.o: efi/kernel_image.S $(BIN)
 	@mkdir -p $(dir $@)
 	$(CC) $(EFI_CFLAGS) -DKERNEL_IMAGE_PATH='"$(BIN)"' -MMD -c $< -o $@
 
-$(EFI_ELF): $(EFI_OBJS) $(BUILD)/efi-side/efi/kernel_image.o efi/efi.ld
+# After linking: refuse 64-bit absolute addresses outside debug information
+# (see EFI_CFLAGS). The PE/COFF header's 32-bit fields (efi/header.S) are
+# meant to be absolute, so only 64-bit ones count.
+$(EFI_ELF): $(EFI_OBJS) $(BUILD)/efi-side/efi/kernel_image.o efi/efi.ld $(EFI_SETTINGS)
 	$(LD) $(LDFLAGS_COMMON) $(LDFLAGS_USER_EXTRA) -T efi/efi.ld \
 		$(EFI_OBJS) $(BUILD)/efi-side/efi/kernel_image.o -o $@
+	@for object in $(EFI_OBJS); do \
+		$(READELF) -rW $$object | awk -v object=$$object \
+			'/^Relocation section/ { section = $$3 } \
+			 /R_AARCH64_ABS64/ && section !~ /debug/ { print object ": absolute address in " section; bad = 1 } \
+			 END { exit bad }' || { rm -f $@; \
+			echo "ERROR: the EFI loader must not contain absolute addresses (see EFI_CFLAGS)."; exit 1; }; \
+	done
 
 # The PE/COFF header is already inside (efi/header.S): just strip the ELF.
 $(EFI_APP): $(EFI_ELF)

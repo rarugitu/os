@@ -41,4 +41,9 @@
 /* PSCI conduit (board/psci.c): Parallels' firmware tables say smc. */
 #define BOARD_PSCI_USES_SMC 1
 
+/* The firmware console of a Parallels VM is its window, not the serial port.
+ * So a debug build of the EFI loader (LOADER_DEBUG=1) also echoes its report
+ * to the serial port, where `make parallels` shows it and you can copy it. */
+#define BOARD_LOADER_ECHO_SERIAL 1
+
 #endif /* BOARD_PARALLELS_H */

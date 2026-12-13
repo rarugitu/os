@@ -18,6 +18,10 @@
  * no more memory allocation. That's why everything that can fail happens
  * before it, with a clear message.
  *
+ * Built with LOADER_DEBUG=1, it also runs efi/probe.c first, which lists
+ * what the firmware and the machine offer (ACPI tables, screen modes, PCI
+ * and USB devices), on the VM window and on the serial port.
+ *
  * Read next: efi/handoff.S, then cpu/boot.S, where the kernel starts.
  * Reference: UEFI Specification 2.10, sections 7.2 (memory) and 7.4 (ExitBootServices).
  */
@@ -25,6 +29,7 @@
 #include <stdint.h>
 
 #include "efi/efi.h"
+#include "efi/loader.h"
 #include "board/board.h"
 #include "lib/printf.h"
 #include "lib/string.h"
@@ -38,7 +43,6 @@
  * as the bytes appear in memory (8868e871-e4f1-11d3-bc22-0080c73c8881). */
 static const uint8_t acpi_20_guid[16] = {0x71, 0xe8, 0x68, 0x88, 0xf1, 0xe4, 0xd3, 0x11,
                                          0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81};
-#define ACPI_HEADER_SIZE      36  /* every ACPI table starts with 36 bytes of header */
 #define RSDP_XSDT_ADDRESS     24  /* RSDP: where the 64-bit table list (XSDT) is */
 #define DBG2_DEVICE_OFFSET    36  /* DBG2: offset of the first debug-device entry */
 #define DBG2_DEVICE_COUNT     40  /* DBG2: number of entries */
@@ -62,8 +66,39 @@ extern char efi_image_start[], __efi_image_end[];
 void efi_clean_to_memory(uint64_t start, uint64_t end);
 __attribute__((noreturn)) void efi_handoff(uint64_t entry, uint64_t start, uint64_t end);
 
-static struct efi_system_table *system_table;
+struct efi_system_table *system_table;
 static uint8_t memory_map[MEMORY_MAP_BYTES];
+
+/* Debug builds can also echo everything they print to the serial port, so
+ * the probe's report can be copied from `make parallels`. Only on boards
+ * that ask for it (where the firmware console is a screen, not the serial
+ * port), and only once the firmware's DBG2 table has confirmed the UART's
+ * address: writing to a wrong address could hit some other device. */
+#if defined(LOADER_DEBUG) && defined(BOARD_LOADER_ECHO_SERIAL)
+#define PL011_DATA       0x00     /* PL011 register: send a character */
+#define PL011_FLAGS      0x18     /* PL011 register: status flags */
+#define PL011_FLAGS_TXFF (1 << 5) /* "transmit buffer full" */
+static int echo_to_serial;
+
+static void serial_echo(char c)
+{
+    volatile uint32_t *uart = (volatile uint32_t *)BOARD_UART_BASE;
+    if (!echo_to_serial) {
+        return;
+    }
+    if (c == '\n') {
+        serial_echo('\r');
+    }
+    while (uart[PL011_FLAGS / 4] & PL011_FLAGS_TXFF) {
+    }
+    uart[PL011_DATA / 4] = (uint32_t)c;
+}
+#else
+static void serial_echo(char c)
+{
+    (void)c;
+}
+#endif
 
 /* ---- Printing on the firmware console ------------------------------------
  * UEFI wants UTF-16 text with "\r\n" line endings. We reuse lib/printf.c's
@@ -83,6 +118,9 @@ static void flush(struct console_buffer *buffer)
 static void put_char16(char c, void *context)
 {
     struct console_buffer *buffer = context;
+    if (c != '\r') {
+        serial_echo(c);
+    }
     if (c == '\n') {
         put_char16('\r', context);
     }
@@ -92,7 +130,7 @@ static void put_char16(char c, void *context)
     }
 }
 
-static void print(const char *format, ...)
+void print(const char *format, ...)
 {
     struct console_buffer buffer = {.length = 0};
     va_list args;
@@ -102,46 +140,35 @@ static void print(const char *format, ...)
     flush(&buffer);
 }
 
-/* ---- Reading ACPI tables ---------------------------------------------------
- * ACPI fields are often not aligned, so we read them byte by byte (memcpy)
- * instead of through pointers to wider types. */
-static uint64_t read_u64(const uint8_t *p)
-{
-    uint64_t value;
-    memcpy(&value, p, sizeof(value));
-    return value;
-}
+/* ---- Reading ACPI tables (helpers in efi/loader.h) ------------------------ */
 
-static uint32_t read_u32(const uint8_t *p)
-{
-    uint32_t value;
-    memcpy(&value, p, sizeof(value));
-    return value;
-}
-
-static uint16_t read_u16(const uint8_t *p)
-{
-    uint16_t value;
-    memcpy(&value, p, sizeof(value));
-    return value;
-}
-
-/* Find the ACPI table with this 4-letter signature, or return 0. */
-static const uint8_t *find_acpi_table(const char *signature)
+/* The XSDT: the list of all ACPI tables. UEFI publishes where it is in its
+ * "configuration table", under the ACPI 2.0 GUID. */
+const uint8_t *find_xsdt(void)
 {
     for (uint64_t i = 0; i < system_table->number_of_table_entries; i++) {
         struct efi_configuration_table *entry = &system_table->configuration_table[i];
-        if (memcmp(entry->vendor_guid, acpi_20_guid, sizeof(acpi_20_guid)) != 0) {
-            continue;
+        if (memcmp(entry->vendor_guid, acpi_20_guid, sizeof(acpi_20_guid)) == 0) {
+            const uint8_t *rsdp = entry->vendor_table;
+            return (const uint8_t *)read_u64(rsdp + RSDP_XSDT_ADDRESS);
         }
-        const uint8_t *rsdp = entry->vendor_table;
-        const uint8_t *xsdt = (const uint8_t *)read_u64(rsdp + RSDP_XSDT_ADDRESS);
-        uint32_t length = read_u32(xsdt + 4);
-        for (uint32_t offset = ACPI_HEADER_SIZE; offset + 8 <= length; offset += 8) {
-            const uint8_t *table = (const uint8_t *)read_u64(xsdt + offset);
-            if (memcmp(table, signature, 4) == 0) {
-                return table;
-            }
+    }
+    return 0;
+}
+
+/* Find the ACPI table with this 4-letter signature, or return 0. The XSDT
+ * is a header followed by 8-byte addresses, one per table. */
+const uint8_t *find_acpi_table(const char *signature)
+{
+    const uint8_t *xsdt = find_xsdt();
+    if (!xsdt) {
+        return 0;
+    }
+    uint32_t length = read_u32(xsdt + ACPI_LENGTH);
+    for (uint32_t offset = ACPI_HEADER_SIZE; offset + 8 <= length; offset += 8) {
+        const uint8_t *table = (const uint8_t *)read_u64(xsdt + offset);
+        if (memcmp(table, signature, 4) == 0) {
+            return table;
         }
     }
     return 0;
@@ -202,6 +229,12 @@ efi_status efi_main(efi_handle image, struct efi_system_table *table)
 
     /* 2. Is the UART where the board header says? Fail loudly if not. */
     uint64_t uart = dbg2_serial_address();
+#ifdef LOADER_DEBUG
+#ifdef BOARD_LOADER_ECHO_SERIAL
+    echo_to_serial = (uart == BOARD_UART_BASE);
+#endif
+    probe_machine(); /* before anything can stop us: the report is most useful then */
+#endif
     if (uart && uart != BOARD_UART_BASE) {
         print("ERROR: the firmware says the UART is at %lx, but %s says %lx.\n", uart,
               BOARD_HEADER, BOARD_UART_BASE);
