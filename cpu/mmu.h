@@ -9,9 +9,16 @@
 /* The user program's memory area: one 2 MiB block starting at __user_base (linker.ld). */
 #define USER_MEMORY_SIZE (2UL * 1024 * 1024)
 
-/* Build the page tables and switch the MMU and caches on. The screen's
- * framebuffer, if there is one (size not 0), is mapped too, uncached. */
-void mmu_init(uint64_t framebuffer_base, uint64_t framebuffer_size);
+/* Kinds of region for mmu_add_region. */
+#define MMU_DEVICE      0 /* device registers: no caching, accesses in order */
+#define MMU_FRAMEBUFFER 1 /* a screen: normal memory, not cached */
+
+/* Before mmu_init: also map this range, found at boot (a framebuffer, a PCI
+ * device's registers), kernel-only, as whole 2 MiB blocks. */
+void mmu_add_region(uint64_t base, uint64_t size, int kind);
+
+/* Build the page tables and switch the MMU and caches on. */
+void mmu_init(void);
 
 /* Make freshly written instructions visible to the CPU (clean D-cache, invalidate I-cache). */
 void sync_instruction_cache(const void *start, uint64_t length);

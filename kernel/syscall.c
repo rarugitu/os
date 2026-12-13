@@ -24,8 +24,8 @@
 #include "cpu/cpu.h"
 #include "cpu/exceptions.h"
 #include "cpu/mmu.h"
+#include "drivers/hid.h"
 #include "drivers/screen.h"
-#include "drivers/uart.h"
 
 /* Linker-script symbols: their *addresses* are what we want (see linker.ld). */
 extern char __kernel_start[], __kernel_end[], __user_base[];
@@ -67,9 +67,9 @@ static long syscall_read(uint64_t user_buffer, uint64_t length)
     if (length == 0) {
         return 0;
     }
-    chunk[count++] = (char)uart_getc();
+    chunk[count++] = (char)console_getc(); /* serial port or USB keyboard */
     while (count < length && count < CHUNK_SIZE) {
-        int c = uart_try_getc();
+        int c = console_try_getc();
         if (c < 0) {
             break; /* nothing more waiting */
         }
@@ -130,6 +130,20 @@ static long syscall_power(uint64_t operation)
     return ERROR_INVALID;
 }
 
+/* mouse(state): where the pointer is, and whether a key is waiting (PRD 0010 HID-5). */
+static long syscall_mouse(uint64_t user_state)
+{
+    struct hid_pointer pointer;
+    struct mouse_state state;
+    state.key_waiting = (uint32_t)console_key_waiting(); /* also polls USB: news first */
+    hid_pointer(&pointer);
+    state.x = pointer.x;
+    state.y = pointer.y;
+    state.buttons = pointer.buttons;
+    state.present = (uint32_t)pointer.present;
+    return copy_to_user(user_state, &state, sizeof(state));
+}
+
 void syscall_dispatch(struct trap_frame *frame)
 {
     uint64_t number = frame->x[8];
@@ -154,6 +168,9 @@ void syscall_dispatch(struct trap_frame *frame)
         break;
     case SYSCALL_POWER:
         result = syscall_power(arg0);
+        break;
+    case SYSCALL_MOUSE:
+        result = syscall_mouse(arg0);
         break;
     default:
         result = ERROR_NOSYS; /* no such system call: the program keeps running (SYS-7) */

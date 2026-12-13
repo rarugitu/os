@@ -77,6 +77,16 @@ SECTIONS
         __bss_end = .;
     } :data
 
+    /* Memory shared with devices (the USB controller's rings and buffers,
+     * PRD 0010): whole pages of their own, which cpu/mmu.c maps uncached.
+     * NOLOAD and not zeroed at boot: drivers/xhci.c clears what it uses. */
+    .dma (NOLOAD) : ALIGN(4096) {
+        __dma_start = .;
+        *(.dma .dma.*)
+        . = ALIGN(4096);
+        __dma_end = .;
+    } :data
+
     /* The kernel stack, with an unused "guard page" below it. */
     . = ALIGN(4096);
     __stack_guard_page = .;

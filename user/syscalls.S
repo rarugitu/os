@@ -36,6 +36,7 @@
     SYSCALL sys_uptime,  SYSCALL_UPTIME
     SYSCALL sys_info,    SYSCALL_SYSINFO
     SYSCALL sys_power,   SYSCALL_POWER
+    SYSCALL sys_mouse,   SYSCALL_MOUSE
 
 /*
  * sys_call(number, arg0, arg1): make *any* system call, even one that

@@ -47,6 +47,12 @@
  * boot info record. Started with `make run`, there's no record: serial only. */
 #define BOARD_SCREEN_FROM_BOOT_INFO 1
 
+/* PCI Express (PRD 0010): where configuration space is (ECAM), and the
+ * memory window for devices' registers. Through the EFI loader, the
+ * firmware's own values in the boot info record are used instead. */
+#define BOARD_PCIE_ECAM   0x4010000000UL
+#define BOARD_PCIE_WINDOW 0x10000000UL
+
 /* PSCI conduit (board/psci.c): QEMU answers smc when the machine starts at
  * EL2 (-M virt,virtualization=on), and hvc when it starts at EL1. */
 #define BOARD_PSCI_USES_SMC (kernel_boot_el == 2)

@@ -1,0 +1,34 @@
+# efi_usb.txt — USB through UEFI, like in Parallels (PRD 0010 TST-25)
+#
+# QEMU runs edk2 with a framebuffer (ramfb) and an xHCI controller holding a
+# keyboard, a tablet (an absolute pointer, like Parallels' mouse) and a USB
+# stick. The firmware uses the controller first; Heniek takes it over (USB-7).
+# The PCI Express address comes from the firmware's ACPI tables, through the
+# EFI loader's boot info record (PCI-5), and the controller's registers are
+# above 4 GiB (at 512 GiB), which the 48-bit page tables reach.
+< ^usb: controller 1b36:000d at 00:0\d\.0, 8 ports$
+# The stick is a SuperSpeed device: enumerated, then politely declined (USB-8)
+< ^usb: unsupported device 0x46f4:0x0001 \(class 8\) on port \d+$
+< ^> $
+? ^usb: keyboard on port \d+$
+? ^usb: tablet on port \d+$
+
+! type echo typed in the window
+! sendkey ret
+< ^typed in the window$
+? ^typed in the window$
+
+# The tablet says where the pointer is, from 0 to 32767 on each axis (HID-7):
+# scaled to the 1024x768 screen
+> mouse
+< ^x=512 y=384 buttons=---$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "abs", "data": {"axis": "x", "value": 8192}}, {"type": "abs", "data": {"axis": "y", "value": 24576}}]}}
+< ^x=256 y=576 buttons=---$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"down": true, "button": "left"}}]}}
+< ^x=256 y=576 buttons=L--$
+! {"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"down": false, "button": "left"}}]}}
+< ^x=256 y=576 buttons=---$
+! sendkey q
+< ^> $
+> poweroff
+= 0

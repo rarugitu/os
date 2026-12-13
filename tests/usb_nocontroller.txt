@@ -1,0 +1,8 @@
+# usb_nocontroller.txt — no USB controller at all (PRD 0010 TST-21)
+# QEMU virt with nothing added: PCI Express is there, but no xHCI on it.
+< ^MMU on: .*\nusb: no USB controller \(none on the PCI bus\)$
+< ^> $
+> mouse
+< ^no mouse$
+> poweroff
+= 0

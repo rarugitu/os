@@ -26,9 +26,10 @@ real paths filled in:
    - **Boot Order:** CD/DVD first.
 4. Close the window and click **Continue**. The VM's window shows
    "Heniek EFI loader: starting Heniek.", and a moment later Heniek's console: the
-   banner and the `>` prompt. The window is a screen only, for now: you type over the
-   serial port, with `make parallels` below (typing in the window comes with the USB
-   keyboard, PRD 0010).
+   banner, the `usb:` lines for the VM's keyboard and mouse, and the `>` prompt. Click
+   into the window and type: the keys reach the shell through Heniek's USB driver
+   (PRD 0010), and a hand pointer follows your mouse or trackpad (try `mouse`). The
+   serial port, with `make parallels` below, works at the same time.
 
 ## Every time after that
 

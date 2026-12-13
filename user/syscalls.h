@@ -33,6 +33,9 @@ long sys_info(struct system_info *info);
 /* POWER_OFF or POWER_REBOOT. Only returns if it failed. */
 long sys_power(int operation);
 
+/* Fill in *state: the mouse pointer, and whether a key waits. Returns 0, or a negative error. */
+long sys_mouse(struct mouse_state *state);
+
 /* End the program. The kernel reports the code and starts the shell again. */
 __attribute__((noreturn)) void sys_exit(int code);
 

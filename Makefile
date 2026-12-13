@@ -20,6 +20,7 @@
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
 #   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
+#                                (also noscreen, baddesc: see the test target)
 #                             (noscreen, Pi only: the GPU refuses a screen)
 #   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
 #   LOADER_DEBUG=1            the EFI loader runs efi/probe.c first: it reports the
@@ -182,6 +183,10 @@ KERNEL_SRCS := \
 	drivers/uart.c \
 	drivers/framebuffer.c \
 	drivers/screen.c \
+	drivers/pci.c \
+	drivers/xhci.c \
+	drivers/usb.c \
+	drivers/hid.c \
 	kernel/main.c \
 	kernel/boot_info.c \
 	kernel/console.c \
@@ -369,13 +374,15 @@ run: all
 # (mon:stdio: Ctrl-A then x quits, as with `make run`). On the Pi, QEMU
 # emulates the GPU's framebuffer. On qemu-virt the screen only exists when
 # started through UEFI, so this boots the EFI loader with a simple display
-# device (ramfb), like `make test` does (PRD 0009 TST-24).
+# device (ramfb), like `make test` does (PRD 0009 TST-24), plus a USB keyboard and a
+# tablet: click into the window, and type there or point at it (PRD 0010).
 run-screen: all
 	$(if $(NO_QEMU),$(error $(NO_QEMU)))
 ifeq ($(BOARD),qemu-virt)
 	$(if $(EDK2_FIRMWARE),,$(error no UEFI firmware for QEMU found: install qemu-efi-aarch64 or set EDK2_FIRMWARE))
 	$(MAKE) --no-print-directory efi
-	$(subst -display none,,$(subst -serial stdio -monitor none,-serial mon:stdio,$(call EFI_QEMU,-M virt))) -device ramfb
+	$(subst -display none,,$(subst -serial stdio -monitor none,-serial mon:stdio,$(call EFI_QEMU,-M virt))) \
+		-device ramfb -device qemu-xhci -device usb-kbd -device usb-tablet
 else
 	$(QEMU) $(QEMU_COMMON) -serial mon:stdio -kernel $(QEMU_IMAGE)
 endif
@@ -398,7 +405,8 @@ RUN_TESTS := python3 tests/run.py
 # Case files run on the normal kernel. The QEMU virt machine starts at EL1;
 # the Pi (real or emulated) always starts at EL2.
 ifeq ($(BOARD),qemu-virt)
-  MAIN_CASES := tests/boot.txt tests/shell.txt tests/reboot.txt tests/isolation.txt
+  MAIN_CASES := tests/boot.txt tests/shell.txt tests/reboot.txt tests/isolation.txt \
+	tests/usb_nocontroller.txt
 else
   # shell.txt types QEMU-virt addresses (peek 0x40200000), so it's virt-only.
   MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt
@@ -414,6 +422,16 @@ EFI_QEMU = $(QEMU) $(1) -cpu cortex-a72 -smp 1 -m 256M -nic none -no-reboot -dis
 	-serial stdio -monitor none -bios $(EDK2_FIRMWARE) -device virtio-scsi-pci \
 	-drive if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$(BOOT_ISO) -device scsi-cd,drive=cd
 EFI_TIMEOUTS := --step-timeout 60 --file-timeout 120
+
+# USB (PRD 0010): QEMU's xHCI controller with these devices on it ($(1)), and
+# the kernel image ($(2)). The `!` steps of the case files type on the
+# keyboard and move the mouse through QEMU's monitor.
+USB_QEMU = $(QEMU) $(QEMU_COMMON) -display none -serial stdio -monitor none \
+	-device qemu-xhci,id=xhci $(1) -kernel $(2)
+# Through UEFI, like Parallels: a keyboard, a tablet (an absolute pointer) and
+# a SuperSpeed USB stick (the boot ISO again, read-only).
+EFI_USB_DEVICES = -device ramfb -device qemu-xhci -device usb-kbd -device usb-tablet \
+	-drive if=none,id=stick,format=raw,readonly=on,file=$(BOOT_ISO) -device usb-storage,drive=stick
 
 ifeq ($(BOARD),parallels)
 # A Parallels VM can't be started by QEMU: talk to the real VM instead (HOST-5).
@@ -441,6 +459,12 @@ ifeq ($(BOARD),rpi4)
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-noscreen/$(IMAGE_NAME)" tests/noscreen.txt
 endif
 ifeq ($(BOARD),qemu-virt)
+	@# USB keyboards and mice (PRD 0010 TST-19, TST-21, TST-22, TST-23).
+	$(MAKE) --no-print-directory KERNEL_TEST=baddesc all
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd -device usb-mouse,$(QEMU_IMAGE))" tests/usb.txt
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,,$(QEMU_IMAGE))" tests/usb_none.txt tests/usb_hotplug.txt
+	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-kbd,$(BASE_BUILD)-test-baddesc/$(IMAGE_NAME))" \
+		tests/usb_baddesc.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
 	@# The same kernel again, started by UEFI firmware through the EFI loader,
@@ -452,6 +476,9 @@ ifneq ($(EDK2_FIRMWARE),)
 	@# With a plain framebuffer device, as in Parallels: the screen through
 	@# GOP and the boot info record (PRD 0009 TST-24).
 	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt) -device ramfb" tests/efi_screen.txt
+	@# USB through the firmware: hand-over, ECAM from ACPI, a tablet and a
+	@# SuperSpeed device (PRD 0010 TST-25).
+	$(RUN_TESTS) $(EFI_TIMEOUTS) --cmd "$(call EFI_QEMU,-M virt) $(EFI_USB_DEVICES)" tests/efi_usb.txt
 else
 	@echo "NOTE: no UEFI firmware for QEMU found, so the EFI loader tests were skipped."
 	@echo "      Install qemu-efi-aarch64 (Debian/Ubuntu) or set EDK2_FIRMWARE=<path>."

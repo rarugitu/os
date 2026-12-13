@@ -483,3 +483,71 @@ match or nothing.
 `make run-screen` does the same for QEMU virt through UEFI. Type in the terminal and
 watch the window. [`docs/parallels.md`](parallels.md) shows the real thing in a Parallels
 window.
+
+## Chapter 8 (M6, part 3): a key press, from the bottom up
+
+A USB keyboard doesn't send characters to anyone. It waits to be asked. Between it and
+our shell there are four layers, each a driver with one job
+([`drivers/README.md`](../drivers/README.md) lists them in reading order):
+
+```
+hid.c     "key 0x0b went down"       → 'h'
+usb.c     "who are you?" (descriptors), "send me your reports"
+xhci.c    rings of 16-byte requests in memory, shared with the controller
+pci.c     where the controller is, and switching it on
+```
+
+### 1. PCI Express: finding the controller
+
+Every PCI device has a small **configuration space**: who made it, what kind of device
+it is (a class code: `0x0c0330` is a USB 3 controller), and where its registers should
+appear in memory (**BAR0**, a "base address register"). With **ECAM** that space is plain
+memory, one 4 KiB page per device, so [`drivers/pci.c`](../drivers/pci.c) just reads
+pages until it finds the right class. UEFI firmware has already given the BAR an address;
+without firmware, we pick one ourselves.
+
+### 2. xHCI: talking through rings
+
+The controller does USB's hard, fast work on its own. We talk to it mostly through
+**memory**: we write requests ("TRBs", 16 bytes each) into a **ring** and ring a
+**doorbell** register; it writes its answers into an **event ring**. Who owns each TRB
+is told by one bit, the **cycle bit**, which flips each time a ring wraps around. That
+way neither side ever has to say "I've read this" for every entry.
+
+The controller reads and writes that memory itself (**DMA**), behind the CPU's back. So
+it lives in its own uncached pages ([`linker.ld`](../linker.ld)'s `.dma` section), where
+the CPU and the controller always see the same bytes.
+
+### 3. USB: a device introduces itself
+
+When something is plugged in, the controller reports a **port** change. Then
+[`drivers/usb.c`](../drivers/usb.c) **enumerates** the device: reset the port, get a
+**slot** (the controller's record of it), give it an address, and ask for its
+**descriptors**, small records saying what it is and what it can do. A keyboard says
+"I'm a HID device (class 3), and I speak the simple **boot protocol**". We then ask its
+**interrupt endpoint** for a report, again and again.
+
+Descriptors come from the device, so nothing in them is trusted: every length is checked
+against the buffer (`make test` runs a kernel that breaks one on purpose).
+
+### 4. HID: from reports to characters
+
+A boot keyboard's report is 8 bytes: which modifier keys are down, then up to six keys
+being held, as **usage numbers** (`0x04` is A, `0x28` Enter). They name keys, not
+letters: the US layout table in [`drivers/hid.c`](../drivers/hid.c) turns them into
+characters. A key was *just pressed* if it's in this report but wasn't in the last one.
+
+Mice report how far they moved; tablets (Parallels' and QEMU's pointer) report where the
+pointer *is*, as numbers from 0 to a maximum that their **report descriptor** tells us.
+[`drivers/screen.c`](../drivers/screen.c) draws a pointing hand there.
+
+### 5. No interrupts: polling
+
+Heniek still has no interrupts. While the shell waits for a key,
+[`kernel/console.c`](../kernel/console.c) asks the serial port, then the USB controller,
+over and over. Nothing gets lost in between: the controller queues its events in memory
+until we look.
+
+**Try it:** `make run-screen` opens QEMU with a USB keyboard and tablet: click into the
+window and type there. Run `mouse` and move the pointer. The tests drive QEMU's virtual
+keyboard and mouse with `!` steps (`tests/usb.txt`).

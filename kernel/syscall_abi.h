@@ -25,6 +25,7 @@
 #define SYSCALL_UPTIME  3
 #define SYSCALL_SYSINFO 4
 #define SYSCALL_POWER   5
+#define SYSCALL_MOUSE   6 /* PRD 0010 HID-5 */
 
 /* Error codes: system calls return a negative number when they fail. */
 #define ERROR_FAULT   (-1) /* a pointer argument points outside the program's memory */
@@ -53,6 +54,14 @@ struct system_info {
     uint32_t screen_height;
     uint32_t screen_columns; /* the screen in characters */
     uint32_t screen_rows;
+};
+
+/* What mouse(state) fills in (PRD 0010 HID-5). */
+struct mouse_state {
+    int32_t x, y;         /* the pointer, in screen pixels (0, 0 is top left) */
+    uint32_t buttons;     /* bit 0 left, bit 1 right, bit 2 middle: 1 = held */
+    uint32_t present;     /* 1 if a mouse or tablet is plugged in */
+    uint32_t key_waiting; /* 1 if a key was typed and not read yet */
 };
 #endif /* __ASSEMBLER__ */
 

@@ -19,28 +19,34 @@
  *   kernel      one 2 MiB block, split into 4 KiB pages:
  *                 code + constants   EL1 read-only + executable
  *                 data, bss, stack   EL1 read/write, never executable
+ *                 DMA pages          the same, but not cached: memory a device
+ *                                    (the USB controller) reads and writes too
  *                 guard page         not mapped: a stack overflow faults
  *                 everything else    not mapped
  *   user        one 2 MiB block  EL0 + EL1 read/write, EL0-executable,
  *                                never executable by the kernel (PXN)
- *   screen      2 MiB blocks     the framebuffer, if there is one (PRD 0009):
- *                                EL1 only, never executable, not cached
+ *   regions     2 MiB blocks     found at boot (mmu_add_region): the screen's
+ *                                framebuffer (not cached, PRD 0009) and the
+ *                                USB controller's registers (device, PRD 0010).
+ *                                EL1 only, never executable
  *   anything else: not mapped -> any access faults
  *
- * How the CPU finds a translation (4 KiB granule, 39-bit addresses):
+ * How the CPU finds a translation (4 KiB granule, 48-bit addresses):
  *
- *   virtual address bits:  [38:30]       [29:21]       [20:12]      [11:0]
- *                          level-1 index level-2 index level-3 index offset
- *                              |             |             |
- *   TTBR0_EL1 --> level-1 table --> level-2 table --> level-3 table --> 4 KiB page
- *                 512 entries x     512 entries x     512 entries x
- *                 1 GiB each        2 MiB each        4 KiB each
+ *   address bits:   [47:39]        [38:30]        [29:21]        [20:12]      [11:0]
+ *                   level-0 index  level-1 index  level-2 index  level-3 index offset
+ *                       |              |              |              |
+ *   TTBR0_EL1 --> level 0 ------> level 1 ------> level 2 ------> level 3 --> 4 KiB page
+ *                 512 x 512 GiB   512 x 1 GiB     512 x 2 MiB     512 x 4 KiB
  *
  * A level-2 entry can point to a level-3 table, or describe a whole 2 MiB
  * "block" directly (fewer tables). We use blocks everywhere except the
- * kernel's block, where we need per-page permissions.
+ * kernel's block, where we need per-page permissions. (Until M6 we used 39-bit
+ * addresses, starting at level 1. But under UEFI, QEMU puts the USB
+ * controller at 512 GiB, just past that range, so now the walk starts at level 0.)
  *
  * Example: the user program's first byte on QEMU, 0x4020_0000:
+ *   bits [47:39] = 0   -> level-0 entry 0 (the first 512 GiB)
  *   bits [38:30] = 1   -> level-1 entry 1 (the GiB from 0x4000_0000)
  *   bits [29:21] = 1   -> level-2 entry 1: a 2 MiB block, EL0 read/write
  *   bits [20:0]  = 0   -> offset 0 inside that block
@@ -57,7 +63,8 @@
 
 #define PAGE_SIZE         4096UL
 #define BLOCK_SIZE        (2UL * 1024 * 1024)        /* 2 MiB, one level-2 entry */
-#define GIB               (1024UL * 1024 * 1024)     /* 1 GiB, one level-1 entry */
+#define LEVEL0_SHIFT      39                         /* 512 GiB, one level-0 entry */
+#define LEVEL1_SHIFT      30                         /* 1 GiB, one level-1 entry */
 #define ENTRIES_PER_TABLE 512
 
 /* ---- Bits of a page-table entry ("descriptor") ---------------------- */
@@ -84,6 +91,8 @@
                        DESC_AP_KERNEL_RO | DESC_UXN)
 #define KERNEL_DATA   (DESC_PAGE | DESC_ATTR_NORMAL | DESC_INNER_SHAREABLE | DESC_ACCESS_FLAG | \
                        DESC_AP_KERNEL_RW | DESC_UXN | DESC_PXN)
+#define KERNEL_DMA    (DESC_PAGE | DESC_ATTR_UNCACHED | DESC_ACCESS_FLAG | DESC_AP_KERNEL_RW | \
+                       DESC_UXN | DESC_PXN)
 #define USER_MEMORY   (DESC_BLOCK | DESC_ATTR_NORMAL | DESC_INNER_SHAREABLE | DESC_ACCESS_FLAG | \
                        DESC_AP_ALL_RW | DESC_PXN)
 #define DEVICE_MEMORY (DESC_BLOCK | DESC_ATTR_DEVICE | DESC_ACCESS_FLAG | DESC_AP_KERNEL_RW | \
@@ -108,7 +117,7 @@
 #define MAIR_VALUE        ((MAIR_NORMAL_NC << 16) | (MAIR_NORMAL_WB << 8) | (MAIR_DEVICE_nGnRE << 0))
 
 /* TCR_EL1 (Translation Control Register): the shape of our tables. */
-#define TCR_T0SZ_39_BITS  (25UL << 0)  /* addresses are 64 - 25 = 39 bits: walks start at level 1 */
+#define TCR_T0SZ_48_BITS  (16UL << 0)  /* addresses are 64 - 16 = 48 bits: walks start at level 0 */
 #define TCR_IRGN0_WB      (1UL << 8)   /* table walks use the inner cache... */
 #define TCR_ORGN0_WB      (1UL << 10)  /* ...and the outer cache */
 #define TCR_SH0_INNER     (3UL << 12)  /* tables are inner-shareable */
@@ -124,15 +133,25 @@
 /* ---- The tables themselves ------------------------------------------ */
 
 /* Tables must be 4 KiB aligned. They live in .bss, so they start zeroed:
- * an all-zero entry is "not valid", i.e. nothing is mapped yet. Six is
- * enough: one level-1, up to four level-2 (one per GiB we use), one level-3. */
-#define MAX_TABLES 6
+ * an all-zero entry is "not valid", i.e. nothing is mapped yet. Ten is
+ * enough: one level-0, two level-1 (one per 512 GiB we use), up to six
+ * level-2 (one per GiB we use), one level-3. */
+#define MAX_TABLES 10
 static uint64_t tables[MAX_TABLES][ENTRIES_PER_TABLE] __attribute__((aligned(PAGE_SIZE)));
 static int tables_used;
 
 /* Addresses from linker.ld. */
 extern char __kernel_start[], __readonly_end[], __data_start[], __stack_guard_page[];
 extern char __kernel_stack_bottom[], __kernel_stack_top[], __kernel_end[], __user_base[];
+extern char __dma_start[], __dma_end[];
+
+/* Regions found at boot, mapped by mmu_init (mmu_add_region). */
+#define MAX_REGIONS 4
+static struct {
+    uint64_t base, size;
+    int kind; /* MMU_DEVICE or MMU_FRAMEBUFFER */
+} regions[MAX_REGIONS];
+static int region_count;
 
 static uint64_t *allocate_table(void)
 {
@@ -142,21 +161,28 @@ static uint64_t *allocate_table(void)
     return tables[tables_used++];
 }
 
-/* The level-2 table responsible for "address", created on first use. */
-static uint64_t *level2_table_for(uint64_t *level1, uint64_t address)
+/* The next-level table that entry "index" of "table" points to, created on first use. */
+static uint64_t *next_table(uint64_t *table, uint64_t index)
 {
-    uint64_t *entry = &level1[(address / GIB) % ENTRIES_PER_TABLE];
+    uint64_t *entry = &table[index % ENTRIES_PER_TABLE];
     if (!(*entry & DESC_VALID)) {
         *entry = (uint64_t)allocate_table() | DESC_TABLE;
     }
     return (uint64_t *)(*entry & DESC_ADDRESS_MASK);
 }
 
+/* The level-2 table responsible for "address": level 0 -> level 1 -> level 2. */
+static uint64_t *level2_table_for(uint64_t *level0, uint64_t address)
+{
+    uint64_t *level1 = next_table(level0, address >> LEVEL0_SHIFT);
+    return next_table(level1, address >> LEVEL1_SHIFT);
+}
+
 /* Map "size" bytes from "address" (both multiples of 2 MiB) as 2 MiB blocks. */
-static void map_blocks(uint64_t *level1, uint64_t address, uint64_t size, uint64_t attributes)
+static void map_blocks(uint64_t *level0, uint64_t address, uint64_t size, uint64_t attributes)
 {
     for (uint64_t a = address; a < address + size; a += BLOCK_SIZE) {
-        uint64_t *level2 = level2_table_for(level1, a);
+        uint64_t *level2 = level2_table_for(level0, a);
         level2[(a / BLOCK_SIZE) % ENTRIES_PER_TABLE] = a | attributes;
     }
 }
@@ -166,6 +192,9 @@ static uint64_t kernel_page_attributes(uint64_t page)
 {
     if (page >= (uint64_t)__kernel_start && page < (uint64_t)__readonly_end) {
         return KERNEL_CODE; /* code and constants: read-only, executable */
+    }
+    if (page >= (uint64_t)__dma_start && page < (uint64_t)__dma_end) {
+        return KERNEL_DMA; /* shared with the USB controller: not cached (PRD 0010) */
     }
     if (page >= (uint64_t)__data_start && page < (uint64_t)__stack_guard_page) {
         return KERNEL_DATA; /* variables, page tables, panic stack */
@@ -177,7 +206,7 @@ static uint64_t kernel_page_attributes(uint64_t page)
 }
 
 /* Map the kernel's 2 MiB block page by page, through a level-3 table. */
-static void map_kernel(uint64_t *level1)
+static void map_kernel(uint64_t *level0)
 {
     uint64_t block = (uint64_t)__kernel_start & ~(BLOCK_SIZE - 1);
     if ((uint64_t)__kernel_end > block + BLOCK_SIZE) {
@@ -189,37 +218,49 @@ static void map_kernel(uint64_t *level1)
         uint64_t attributes = kernel_page_attributes(page);
         level3[i] = attributes ? (page | attributes) : 0;
     }
-    uint64_t *level2 = level2_table_for(level1, block);
+    uint64_t *level2 = level2_table_for(level0, block);
     level2[(block / BLOCK_SIZE) % ENTRIES_PER_TABLE] = (uint64_t)level3 | DESC_TABLE;
 }
 
-/* Map the screen's framebuffer as whole 2 MiB blocks around it. It must not
- * share a block with anything already mapped (the kernel, the shell, devices):
- * a block has one memory type and one set of permissions. */
-static void map_framebuffer(uint64_t *level1, uint64_t base, uint64_t size)
+void mmu_add_region(uint64_t base, uint64_t size, int kind)
 {
+    if (region_count == MAX_REGIONS) {
+        panic("mmu: too many regions");
+    }
+    regions[region_count].base = base;
+    regions[region_count].size = size;
+    regions[region_count].kind = kind;
+    region_count++;
+}
+
+/* Map a region as whole 2 MiB blocks around it. A block has one memory type
+ * and one set of permissions, so it may only be shared with a region of the
+ * same kind (two devices in one block, say), never with the kernel or the shell. */
+static void map_region(uint64_t *level0, uint64_t base, uint64_t size, int kind)
+{
+    uint64_t attributes = kind == MMU_FRAMEBUFFER ? FRAMEBUFFER_MEMORY : DEVICE_MEMORY;
     uint64_t first = base & ~(BLOCK_SIZE - 1);
     uint64_t end = (base + size + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
     for (uint64_t a = first; a < end; a += BLOCK_SIZE) {
-        uint64_t *entry = &level2_table_for(level1, a)[(a / BLOCK_SIZE) % ENTRIES_PER_TABLE];
-        if (*entry & DESC_VALID) {
-            panic("mmu: the framebuffer at %lx overlaps memory that's already mapped", base);
+        uint64_t *entry = &level2_table_for(level0, a)[(a / BLOCK_SIZE) % ENTRIES_PER_TABLE];
+        if ((*entry & DESC_VALID) && *entry != (a | attributes)) {
+            panic("mmu: the region at %lx overlaps memory that's already mapped", base);
         }
-        *entry = a | FRAMEBUFFER_MEMORY;
+        *entry = a | attributes;
     }
 }
 
 /* Load the tables into the CPU and switch the MMU and caches on (MMU-5). */
-static void enable_mmu(uint64_t *level1)
+static void enable_mmu(uint64_t *level0)
 {
     /* The CPU's maximum physical address size (ID_AA64MMFR0_EL1.PARange). */
     uint64_t physical_address_size = read_sysreg(id_aa64mmfr0_el1) & 0xf;
 
     write_sysreg(mair_el1, MAIR_VALUE);
-    write_sysreg(tcr_el1, TCR_T0SZ_39_BITS | TCR_IRGN0_WB | TCR_ORGN0_WB | TCR_SH0_INNER |
+    write_sysreg(tcr_el1, TCR_T0SZ_48_BITS | TCR_IRGN0_WB | TCR_ORGN0_WB | TCR_SH0_INNER |
                               TCR_TG0_4K | TCR_EPD1_DISABLE |
                               (physical_address_size << TCR_IPS_SHIFT));
-    write_sysreg(ttbr0_el1, level1); /* "Translation Table Base Register 0" */
+    write_sysreg(ttbr0_el1, level0); /* "Translation Table Base Register 0" */
     isb();
 
     /* Forget any old translations the CPU might have cached (the TLB,
@@ -235,20 +276,20 @@ static void enable_mmu(uint64_t *level1)
     isb();
 }
 
-void mmu_init(uint64_t framebuffer_base, uint64_t framebuffer_size)
+void mmu_init(void)
 {
-    uint64_t *level1 = allocate_table();
+    uint64_t *level0 = allocate_table();
 
-    map_blocks(level1, BOARD_DEVICE_BASE, BOARD_DEVICE_SIZE, DEVICE_MEMORY);
-    map_kernel(level1);
-    map_blocks(level1, (uint64_t)__user_base, USER_MEMORY_SIZE, USER_MEMORY);
-    if (framebuffer_size != 0) {
-        map_framebuffer(level1, framebuffer_base, framebuffer_size);
+    map_blocks(level0, BOARD_DEVICE_BASE, BOARD_DEVICE_SIZE, DEVICE_MEMORY);
+    map_kernel(level0);
+    map_blocks(level0, (uint64_t)__user_base, USER_MEMORY_SIZE, USER_MEMORY);
+    for (int i = 0; i < region_count; i++) {
+        map_region(level0, regions[i].base, regions[i].size, regions[i].kind);
     }
 
     /* Make sure the table writes have reached memory before the MMU reads them. */
     dsb_ish();
-    enable_mmu(level1);
+    enable_mmu(level0);
 }
 
 /* The smallest data cache line, in bytes. CTR_EL0 (Cache Type Register)

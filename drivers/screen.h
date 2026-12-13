@@ -41,4 +41,8 @@ struct screen_size {
 };
 struct screen_size screen_size(void);
 
+/* Show the mouse pointer, a pointing hand, with its fingertip at pixel
+ * (x, y), or hide it (PRD 0010 HID-4). */
+void screen_pointer(int x, int y, int visible);
+
 #endif /* DRIVERS_SCREEN_H */

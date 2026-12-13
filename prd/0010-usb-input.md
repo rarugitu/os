@@ -1,6 +1,6 @@
 # 0010 — USB keyboard and mouse
 
-- Status: Draft
+- Status: Part A implemented (Parallels and QEMU); part B (the Pi's PCIe, hubs) to do
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), after 0009 (HDMI console)
 - Last updated: 2026-12-13
@@ -105,8 +105,9 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 - **Polling, not interrupts:** the event ring is checked whenever the console waits for
   input, and when `mouse` asks. A slow poll only delays a key, it never loses one: the
   controller queues events in RAM.
-- **Mouse pointer:** a 12×19 arrow drawn over the text. The screen saves the pixels under
-  it and puts them back when it moves. Text drawing hides it while it draws.
+- **Mouse pointer:** a 16×19 pointing hand (D6) drawn over the text. When it moves, the
+  screen redraws the text cells it covered from its grid, then draws it at its new place.
+  Text drawn under it covers it, so the screen draws it again afterwards.
 - **The `mouse` command** uses a new system call, `SYSCALL_MOUSE` (6). It fills a user
   struct `{x, y, buttons, key_waiting}`, checked by `uaccess`. The command prints a line
   whenever the state changes, and stops when a key is waiting.
@@ -144,7 +145,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | HID-1 | P0 | Keyboards: SET_PROTOCOL (boot) and SET_IDLE. 8-byte reports become characters: letters, digits, symbols, Shift, Caps Lock, Enter, Backspace, Tab, Escape, and Ctrl+letter as control codes. Arrow keys become `ESC [ A`–`D`, as from a serial terminal. |
 | HID-2 | P1 | Auto-repeat in software: after 500 ms held, repeat 30 times a second, timed with the system timer. |
 | HID-3 | P0 | Mice: boot-protocol reports (buttons, dx, dy) move a pointer kept inside the screen. Its position starts at the screen's centre. |
-| HID-4 | P0 | The pointer is drawn on the screen (0009) and never damages text: the pixels under it are saved and restored. |
+| HID-4 | P0 | The pointer is drawn on the screen (0009) and never damages text: what's under it is drawn again from the screen's text grid when it moves. |
 | HID-5 | P0 | `SYSCALL_MOUSE` (6) and the `mouse` command: prints `x=… y=… buttons=L-R` on each change and returns on any key. With no mouse, it prints `no mouse` and returns. |
 | HID-6 | P0 | `kernel/console.c` input: the UART first, then the USB keyboard. Both always work. |
 | HID-7 | P0 | **Absolute pointers (tablets)**, which have no boot protocol: the driver reads the HID report descriptor just far enough to find the X and Y fields (Generic Desktop page, with their logical maximum) and the buttons, and scales X and Y to the screen. Anything else in the descriptor is skipped. The `mouse` command works the same for both kinds. |
@@ -200,7 +201,8 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
   Parallels ARM VMs to keep the keyboard working. In Linux that quirk means "broken MSI
   interrupts". Heniek polls and never uses MSI, so it isn't affected, but it's a hint that
   Parallels' xHCI has rough edges: the hand-over (USB-7) and every wait need timeouts.
-- **T8, addresses above 512 GiB:** under QEMU + edk2, the firmware puts the xHCI's 64-bit
+- **T8, addresses above 512 GiB** (done: 48-bit page tables with a level-0 table, see the
+  implementation notes): under QEMU + edk2, the firmware puts the xHCI's 64-bit
   BAR at `0x80_0000_4000` (512 GiB), just beyond Heniek's 39-bit address space (cpu/mmu.c,
   `T0SZ` = 25). TST-25 needs either a wider address space (40 bits, which with 4 KiB pages
   means two level-1 tables side by side, or a level-0 table) or moving that BAR below 4 GiB. Parallels' BAR (`0x1401_1000`)
@@ -209,6 +211,48 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 - **T7, size for Parallels:** the loader grows by the MCFG lookup (about 20 lines; the GOP
   part is 0009's). The kernel grows by PCI-5 (about 30 lines), USB-7 (about 25) and HID-7
   (about 120) and USB-8 (about 60). That still fits 5,500 lines.
+
+## Implementation notes (M6, part 3a: Parallels and QEMU)
+
+What was built, and where it differs from the text above. Part B, the Pi's PCIe bring-up
+(PCI-2, PCI-3) and hubs (USB-4, TST-20), comes in a second change.
+
+- **Files:** `drivers/pci.c` (PCI-1, PCI-4, PCI-5), `drivers/xhci.c` (USB-1, USB-7),
+  `drivers/usb.c` (USB-2, USB-3, USB-5, USB-6, USB-8), `drivers/hid.c` (HID-1 to HID-3,
+  HID-7). The pointer is in `drivers/screen.c` (HID-4), console input in
+  `kernel/console.c` (HID-6), `SYSCALL_MOUSE` in `kernel/syscall.c` and the `mouse` command
+  in `user/commands.c` (HID-5).
+- **Order at boot:** `usb_find_controller()` scans PCI before the MMU is on (configuration
+  space isn't mapped) and adds the controller's registers to the page tables with the new
+  `mmu_add_region()`; `usb_init()` starts the controller and enumerates once the MMU is on.
+  ECAM comes from the boot info record, or from `BOARD_PCIE_ECAM` (QEMU `virt`, where
+  `make run` leaves BAR0 at 0 and the kernel gives it `BOARD_PCIE_WINDOW`). The Pi has
+  neither yet and stays quiet.
+- **Page tables (T8):** `cpu/mmu.c` now translates 48-bit addresses through a level-0
+  table, so QEMU + edk2's BAR at 512 GiB is reached. The rings, contexts and buffers live in
+  a `.dma` section of the kernel (`linker.ld`), mapped as uncached kernel pages.
+- **Messages:** `usb: controller 1b36:000d at 00:01.0, 8 ports`, then one line per device
+  (`usb: keyboard on port 5`, `usb: tablet on port 6`,
+  `usb: unsupported device 0x46f4:0x0001 (class 8) on port 3`), or `usb: no devices`.
+  Without a controller: `usb: no USB controller (none on the PCI bus)`. Unplugging prints
+  `usb: keyboard removed from port 5`. A message that arrives while the shell waits for
+  input starts on a new line (`console_start_line()`).
+- **Hot-plug (USB-5):** port events set a bit per port; `usb_poll()` handles them. A port
+  whose "connect status changed" bit is set while in use is detached first, so a quick
+  unplug and re-plug is seen as both.
+- **Keyboard:** the keys `\`/`|` and `#`/`~` (the ISO key) both exist. Escape is 0x1b,
+  Backspace 0x7f. Auto-repeat runs in `hid_getc()`, only while the queue is empty.
+- **Tablets (HID-7):** the report descriptor parser follows usage page, logical maximum,
+  report size, count and ID, usages and usage ranges, and input items. QEMU's tablet
+  reports 0..32767 on each axis; the kernel scales that to the screen, or to 1024×768
+  without one.
+- **One interrupt endpoint per device:** the first HID interface with an interrupt-IN
+  endpoint. A combined keyboard-and-touchpad device works as its first interface.
+- **Tests:** `tests/run.py` speaks QMP instead of the human monitor, so `!` steps can send
+  absolute tablet events (`input-send-event`); human-monitor commands still work
+  (`! sendkey ret`), and `! type TEXT` presses the keys for TEXT. New case files:
+  `usb.txt`, `usb_none.txt`, `usb_nocontroller.txt`, `usb_hotplug.txt`,
+  `usb_baddesc.txt` and `efi_usb.txt` (TST-18, -19, -21, -22, -23, -25).
 
 ## Alternatives considered
 
@@ -232,6 +276,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | D3 | Hot-plug | **Required (P0):** plugging and unplugging keyboards, mice and hubs after boot must work on the real Pi (USB-5, TST-23). | 2026-12-13 |
 | D4 | Hub depth | **Two levels below the Pi's built-in USB 2 hub**: a keyboard with its own hub, plugged into an external hub. Deeper trees print `usb: hub too deep` and are skipped. | 2026-12-13 |
 | D5 | Parallels | **Keyboard and mouse also work in a Parallels VM**, in M6, at the owner's request: the same USB stack, with ECAM from ACPI MCFG (PCI-5), the firmware hand-over (USB-7) and absolute pointers (HID-7). | 2026-12-13 |
+| D6 | Pointer shape | **A hand pointing with its index finger** (the owner's choice), white with a black edge; the fingertip is the point the position means. | 2026-12-13 |
 
 ## Open questions
 
@@ -291,3 +336,5 @@ None. Q1–Q3 became D2–D4.
   and no hubs. Added SuperSpeed device support (USB-8).
 - 2026-12-13: Added Parallels (D5): ECAM from MCFG, keeping firmware BARs (PCI-5), the
   firmware hand-over (USB-7), absolute pointers (HID-7), and the UEFI-path test (TST-25).
+- 2026-12-13: Part A implemented for Parallels and QEMU (see "Implementation notes"); the
+  pointer is a pointing hand (D6). The Pi's PCIe and hubs are part B.
