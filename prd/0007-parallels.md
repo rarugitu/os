@@ -228,7 +228,8 @@ the ISO booted, the loader handed over, and the shell worked over the socket ser
 `0x41`, part `0x000`), not the Apple core.
 
 - [x] V1: The PL011 at `0x0211_0000` works, and the DBG2 table reports the same address
-  (the loader's check passed). PSCI via `smc` works (V6). Not checked: whether an SPCR table exists.
+  (the loader's check passed). PSCI via `smc` works (V6). Unlike the reports we started from, Parallels **does**
+  publish an SPCR table: the probe lists `FACP DBG2 GTDT MCFG PCCT SPCR APIC PPTT`.
 - [x] V2: RAM starts at `0x4000_0000`, and `AllocateAddress` got
   `0x4008_0000–0x403F_FFFF`, so `KERNEL_BASE` and `USER_BASE` are the same as on QEMU `virt`.
 - [x] V3: The ISO (`heniek.iso`, El Torito EFI entry) boots from Parallels' "install

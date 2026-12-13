@@ -129,10 +129,12 @@ kernel: cpu/boot.S keeps x0 → kmain(boot_info) → checks the address and the 
   that address **and** the record starts with the magic `HENIEKBI`. On the Pi and with
   `make run`, `x0` holds the device tree's address instead, so the check fails and nothing
   changes there.
-- **What Parallels is known to offer** (other projects' reports, to be confirmed with the
-  loader's probe, V7): a GOP framebuffer that keeps working after ExitBootServices (Linux's
-  `efifb` and FreeBSD use it), and possibly only one mode, 1024×768 (64 rows × 128 columns
-  of 8×16 text). The VM's default graphics device is a virtio-gpu, which we don't touch.
+- **What Parallels offers** (the loader's probe on an M5 Mac, V7): exactly one GOP mode,
+  **1024×768, BGRX, 1024 pixels per line**, so 128 columns × 48 rows of 8×16 text. The
+  framebuffer is at **`0x1000_0000`** (3 MiB): that's the memory window (BAR0) of the VM's
+  virtio-gpu (`1af4:1050`), not RAM. We map it as normal non-cacheable and never program the
+  device itself. Other projects report that it keeps showing after ExitBootServices (Linux's
+  `efifb`, FreeBSD); the kernel's first screen write will confirm it (V7).
 
 ## Requirements
 
@@ -240,10 +242,12 @@ None. Q1–Q3 became D2–D4.
 - [ ] V6: Under QEMU + edk2 + `ramfb`, the loader's probe (`LOADER_DEBUG=1`) sees GOP
   with 640×480, 800×600 and 1024×768 in BGRX, and the framebuffer at `0x4F11_0000`
   (checked 2026-12-13). Still to check: that `ramfb` keeps showing it after ExitBootServices.
-- [ ] V7: In Parallels: run `make parallels LOADER_DEBUG=1` and record the probe's report
-  (GOP modes, pixel format, framebuffer address). Then check that the GOP framebuffer
-  stays on the window after ExitBootServices, with the VM's default video device. If it
-  doesn't, `docs/parallels.md` says which video setting to change.
+- [ ] V7: In Parallels (M5 Mac, 2026-12-13), the probe found one GOP mode, 1024×768 BGRX
+  with 1024 pixels per line, and the framebuffer at `0x1000_0000`, 3 MiB, inside the
+  virtio-gpu's BAR0. **Done:** the modes and the address. **Still to check:** that the
+  window keeps showing the framebuffer after ExitBootServices, once the kernel draws (with
+  the VM's default video device). If it doesn't, `docs/parallels.md` says which video
+  setting to change.
 
 ## References
 
@@ -261,5 +265,7 @@ None. Q1–Q3 became D2–D4.
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5).
 - 2026-12-13: Q&A: decided D2–D4 (font, resolution, colours).
+- 2026-12-13: Recorded the Parallels probe: one 1024×768 BGRX mode, framebuffer at
+  `0x1000_0000` in the virtio-gpu's BAR (V7, first half).
 - 2026-12-13: Added the Parallels window as a second screen (D5, PAR-1 to PAR-6, TST-24),
   through GOP and a boot info record from the EFI loader.
