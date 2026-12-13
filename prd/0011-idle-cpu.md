@@ -160,6 +160,35 @@ console_getc()                    kernel/console.c
 - **T7, CNTVOFF:** at EL1 the virtual counter is the physical one minus `CNTVOFF_EL2`,
   which only EL2 can set. QEMU and Parallels start Heniek at EL1 with a sensible value;
   on the Pi, `cpu/boot.S` sets it to 0 while still at EL2 (V5).
+- **T8, why a tick, and not the devices' own interrupts** (the owner asked; D2):
+  - *The loop stays the same either way.* Waiting for a key is already an event loop:
+    "is there a key? if not, `wfi`". `wfi` ends only when an interrupt is pending, so the
+    only question is what raises one. Either way no handler is needed for idling: a masked
+    interrupt still wakes `wfi` (T2). Nothing is lost between the check and the `wfi`
+    either: an interrupt that arrives in between stays pending, and `wfi` returns at once.
+  - *The timer is one interrupt, the same everywhere.* Every Arm core has it (PPI 27, D3).
+    Device interrupts are wired differently on each machine:
+    - The UART is easy. Its interrupt number is fixed on QEMU `virt` (SPI 1) and the Pi
+      (SPI 121). In Parallels it would come from the ACPI SPCR table, which the EFI loader
+      would have to read.
+    - The USB controller is hard. It sits on PCIe, whose interrupts come one of two ways.
+      Legacy INTx is described, under ACPI, in AML bytecode (the DSDT's `_PRT`), and
+      reading that needs an AML interpreter: out of the question. MSI is a write to a
+      special address, which on a GICv3 (Parallels) belongs to the ITS ("interrupt
+      translation service"). The ITS needs command queues and device and interrupt tables,
+      a few hundred lines; whether Parallels has one at all, V1's MADT will tell. The Pi's
+      PCIe controller has its own MSI unit: more code again.
+  - *Some events are times, not devices.* While a key is held, the keyboard sends nothing
+    new; Heniek decides "500 ms passed, repeat" (0010 HID-2). So even a fully event-driven
+    design needs the timer, as a one-shot alarm ("wake me in 500 ms") instead of a steady
+    tick. Linux calls that design "tickless".
+  - *What the tick costs.* 1,000 wake-ups a second, each a few microseconds of checking:
+    well under 1% of a core on real hardware. In a VM each wake-up also passes through
+    the hypervisor, still only a little; Linux guests with a 1,000 Hz tick idle near 0%.
+    Compared with today's 100%, the tick gets almost all of the benefit.
+  - *Why not a slower tick?* The UART's receive FIFO holds 32 bytes, about 2.8 ms of text
+    at 115,200 baud (T3): with 10 ms, pasted text could overflow before Heniek looks. A
+    UART interrupt would lift that limit, at the cost of per-machine wiring (above).
 
 ## Alternatives considered
 
@@ -168,16 +197,19 @@ console_getc()                    kernel/console.c
 - **`wfe` with the event stream** (T1): no GIC needed, about 10 lines, but probably no
   help in Parallels, where the problem was seen. It could be added as a fallback for
   boards without a GIC (IDLE-5).
-- **Interrupts for the UART and USB (MSI) right away:** no tick at all and the lowest
-  power, but three more interrupt sources per board, and MSI needs the ITS on GICv3. A
-  1 ms tick gets nearly all the benefit.
+- **Tickless, from the devices' own interrupts** (UART, USB through MSI) plus a one-shot
+  timer for key repeat and timeouts: the lowest CPU use and the "proper" design, but
+  per-machine interrupt wiring, and MSI through the GICv3 ITS in Parallels: perhaps 400
+  more lines. A good milestone after M7 (T8).
+- **In between: a UART interrupt and a slower tick (10 ms) for USB.** Less of a win than
+  it looks: the tick stays, and each machine still needs its UART interrupt wired (T8).
 
 ## Decisions
 
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | How much of "interrupts" goes into M7 | **Both steps:** idle with `wfi` (P0), then a real timer interrupt handler so Ctrl+C stops a runaway program, with a `spin` command to try it (P1, BRK-1 to BRK-4). | 2026-12-13 |
-| D2 | Tick length | **1 ms**: no key waits noticeably, and pasted serial text is never lost (T3). | 2026-12-13 |
+| D2 | Tick length | **1 ms**: no key waits noticeably, and pasted serial text is never lost (T3). Asked again "can't we wait for the devices' own events instead?": kept, for the reasons in T8; tickless is a later milestone. | 2026-12-13 |
 | D3 | Which timer | **The EL1 virtual timer** (`CNTV`, PPI 27), with `CNTVOFF_EL2` set to 0 on the Pi (T7). The recommended default; the owner didn't object. | 2026-12-13 |
 | D4 | Testing that it sleeps | **Measure QEMU's CPU time** in the test runner (TST-31): under 25% of a core at the prompt and during `mouse`. | 2026-12-13 |
 | D5 | Showing the idle time | **A line in `info`** (IDLE-4). The recommended default; the owner didn't object. | 2026-12-13 |
@@ -240,3 +272,5 @@ None. Q1–Q6 became D1–D6. (Kept below for the record.)
 - 2026-12-13: Brought up to date with 0010 finished (hubs, the Pi's PCIe, checked on a real
   Pi): the size estimate (T6, D6), USB's set-up busy-waits as a non-goal, the probe for
   a missing GIC (IDLE-5), and each machine's timer frequency (TMR-1).
+- 2026-12-13: T8 explains why a 1 ms tick and not the devices' own interrupts (D2 kept,
+  at the owner's request), and the alternatives list tickless and the in-between option.
