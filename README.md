@@ -13,8 +13,8 @@ user-mode program that makes system calls, in a codebase you can read in one sit
 > are next. Heniek boots on QEMU, turns on the MMU, and runs its shell as an
 > unprivileged user program that reaches the kernel only through system calls. The same
 > code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
-> Desktop VM (started by UEFI through a small EFI loader). Still to do: checks on a real
-> Pi (M4, M6) and in a real Parallels VM (M5); all pass their tests under QEMU.
+> Desktop VM (started by UEFI through a small EFI loader), where it has been run on an
+> M5 Mac. Still to do: checks on a real Pi (M4, M6); they pass their tests under QEMU.
 
 ## Why Heniek?
 
