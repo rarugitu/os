@@ -41,7 +41,7 @@ __attribute__((noreturn)) void enter_user(uint64_t entry_point, uint64_t stack_t
 
 /* The program's state (SPSR) as it starts: bits [3:0] = 0 means EL0, and
  * bits [9:6] are the masks D, A, I, F. With a working GIC, I (the IRQ mask)
- * is clear, so the 10 ms tick can interrupt the program (PRD 0011 BRK-1). */
+ * is clear, so the 1 ms tick can interrupt the program (PRD 0011 BRK-1). */
 #define SPSR_EL0_MASKED   0x3c0 /* every interrupt masked */
 #define SPSR_EL0_TICKING  0x340 /* everything but IRQs masked */
 

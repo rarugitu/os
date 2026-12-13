@@ -2,7 +2,7 @@
 # Over the serial port; tests/usb.txt does the same with a USB keyboard.
 < ^> $
 
-# `spin` loops forever. The 10 ms tick interrupts it, sees the Ctrl+C, and
+# `spin` loops forever. The 1 ms tick interrupts it, sees the Ctrl+C, and
 # starts the shell again.
 > spin
 < ^Spinning forever; press Ctrl\+C to stop\.$

@@ -266,7 +266,7 @@ static int command_mouse(int argc, char **argv)
 
 /*
  * spin: loop forever, doing nothing, to show that Ctrl+C stops a program
- * stuck in a loop (PRD 0011 BRK-3). The kernel's 10 ms tick interrupts it,
+ * stuck in a loop (PRD 0011 BRK-3). The kernel's 1 ms tick interrupts it,
  * sees the Ctrl+C, and starts the shell again (kernel/idle.c).
  */
 static int command_spin(int argc, char **argv)

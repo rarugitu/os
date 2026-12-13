@@ -38,7 +38,7 @@ int console_take_ctrl_c(void);
 /* Sleeping while waiting (kernel/idle.c, PRD 0011). idle_init finds the
  * interrupt controller, before the MMU is on. cpu_idle sleeps for up to 1 ms
  * if it can, and returns at once if not. idle_user_tick sets the timer for
- * the 10 ms tick that lets Ctrl+C stop a user program. idle_permille: how
+ * the 1 ms tick that lets Ctrl+C stop a user program. idle_permille: how
  * much of the time since boot was spent asleep, in tenths of a percent. */
 void idle_init(void);
 int idle_can_sleep(void);
