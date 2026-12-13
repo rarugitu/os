@@ -4,7 +4,7 @@ screen_text.py — read the text on a screenshot of Heniek's screen (PRD 0009 TS
 
 What it does
 ------------
-Heniek draws text on the screen with one font (lib/font.c), each character
+Heniek draws text on the screen with one font (lib/font.rs), each character
 in an 8x16-pixel cell, in a grid that starts at the top-left corner. So a
 screenshot can be turned back into text exactly, without any guessing:
 
@@ -41,13 +41,14 @@ WIDE_SCREEN = 2000  # wider than this: the kernel draws every font pixel as 2x2
 FIRST_CHARACTER = 0x20  # the font starts at ' '
 UNKNOWN = "?"
 
-FONT_C = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "font.c")
-GLYPH_LINE = re.compile(r"^\s*\{((?:0x[0-9a-fA-F]{2},?){16})\}")
+FONT_RS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "font.rs")
+# One glyph per line in lib/font.rs: a Rust array of 16 bytes, [0x00,0x18,...],
+GLYPH_LINE = re.compile(r"^\s*\[((?:0x[0-9a-fA-F]{2},?){16})\]")
 
 
-def load_font(path=FONT_C):
+def load_font(path=FONT_RS):
     """
-    Read lib/font.c and return {ink pattern: character}. A pattern is the
+    Read lib/font.rs and return {ink pattern: character}. A pattern is the
     glyph's first 15 rows, each as 8 bytes of 0 (paper) or 1 (ink).
     """
     patterns = {}
