@@ -2,5 +2,6 @@
 < ^Grazie
 < KERNEL PANIC: unexpected exception
 < EC=0x25 \(data abort, same EL\)
-< FAR_EL1: 0000000048000000
+# The address is BOARD_UNMAPPED_ADDRESS: 0x48000000 on QEMU virt, 0x400000 on the Pi.
+< FAR_EL1: (0000000048000000|0000000000400000)
 < ^System halted\.$

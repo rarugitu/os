@@ -8,9 +8,10 @@ console, and runs a small interactive shell. Along the way it shows the core ide
 of an operating system, from the first instruction after power-on to a protected
 user-mode program that makes system calls, in a codebase you can read in one sitting.
 
-> **Status:** milestones **M1 (Hello)**, **M2 (Shell)** and **M3 (Isolation)** are done:
-> Grazie boots on QEMU, turns on the MMU, and runs its shell as an unprivileged user
-> program that reaches the kernel only through system calls. Next up: the Raspberry Pi 4 (M4).
+> **Status:** all four milestones are implemented. Grazie boots on QEMU, turns on the
+> MMU, and runs its shell as an unprivileged user program that reaches the kernel only
+> through system calls. The same code builds for the Raspberry Pi 4 and passes its tests
+> in QEMU's emulated Pi 4; a check on real Pi hardware is still to do (M4).
 
 ## Why Grazie?
 
@@ -129,7 +130,12 @@ make lint     # check the code conventions (header comments, no magic numbers, .
 make gdb      # boot paused, ready for a debugger
 ```
 
-Want to see a crash report? `make run KERNEL_TEST=brk` or `make run KERNEL_TEST=abort`.
+Want to see a crash report? `make run KERNEL_TEST=brk`, `KERNEL_TEST=abort` or
+`KERNEL_TEST=stack` (a kernel stack overflow hitting the guard page).
+
+For the Raspberry Pi 4, add `BOARD=rpi4`: `make run BOARD=rpi4` boots QEMU's emulated
+Pi 4, and `make sdcard BOARD=rpi4` prepares an SD card for a real one (see
+[`board/README.md`](board/README.md) for the wiring).
 
 ## Design documents
 

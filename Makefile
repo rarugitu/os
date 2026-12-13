@@ -8,6 +8,7 @@
 #   make size       check the image against the size budget (PRD 0000)
 #   make loc        count lines of code against the line budget
 #   make lint       check the educational conventions (PRD 0006)
+#   make sdcard BOARD=rpi4   a bootable SD-card folder for a Raspberry Pi 4
 #   make clean      delete everything that was built
 #
 # Settings you can change on the command line, e.g. `make run BOARD=rpi4`:
@@ -27,7 +28,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M3
+MILESTONE := M4
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -75,14 +76,24 @@ endif
 
 # KERNEL_BASE: where the kernel is loaded. USER_BASE: the 2 MiB block the
 # shell runs in (M3). Both must agree with board/<name>.h's memory map.
+# BIN_NAME: the flat binary's file name. IMAGE_NAME: the file QEMU boots.
 ifeq ($(BOARD),qemu-virt)
   KERNEL_BASE  := 0x40080000
   USER_BASE    := 0x40200000
   BOARD_SRCS   :=
+  BIN_NAME     := kernel.bin
+  IMAGE_NAME   := kernel.elf
   QEMU_MACHINE := -M virt -cpu cortex-a72 -smp 1 -m 128M
-  QEMU_IMAGE    = $(ELF)
+else ifeq ($(BOARD),rpi4)
+  # The Pi's firmware loads "kernel8.img" (a flat binary) at 0x80000 (RPI-1).
+  KERNEL_BASE  := 0x80000
+  USER_BASE    := 0x200000
+  BOARD_SRCS   := drivers/watchdog.c
+  BIN_NAME     := kernel8.img
+  IMAGE_NAME   := kernel8.img
+  QEMU_MACHINE := -M raspi4b
 else
-  $(error Unknown BOARD '$(BOARD)'. Known boards: qemu-virt)
+  $(error Unknown BOARD '$(BOARD)'. Known boards: qemu-virt rpi4)
 endif
 
 # ---------------------------------------------------------------------------
@@ -167,7 +178,8 @@ USER_SRCS := \
 BASE_BUILD := build/$(BOARD)$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
 BUILD      := $(BASE_BUILD)$(if $(KERNEL_TEST),-test-$(KERNEL_TEST))$(if $(TEST_SYSCALLS),-test-syscalls)
 ELF      := $(BUILD)/kernel.elf
-BIN      := $(BUILD)/kernel.bin
+BIN      := $(BUILD)/$(BIN_NAME)
+QEMU_IMAGE := $(BUILD)/$(IMAGE_NAME)
 USER_ELF := $(BUILD)/user.elf
 USER_BIN := $(BUILD)/user.bin
 
@@ -180,7 +192,7 @@ USER_OBJS   := $(patsubst %,$(BUILD)/user-side/%.o,$(basename $(USER_SRCS)))
 # Build rules
 # ---------------------------------------------------------------------------
 
-.PHONY: all run gdb test size loc lint clean
+.PHONY: all run gdb test size loc lint clean sdcard
 
 all: $(ELF) $(BIN)
 
@@ -259,22 +271,50 @@ gdb: all
 TEST_QEMU := $(QEMU) $(QEMU_COMMON) -display none -serial stdio -monitor none -kernel
 RUN_TESTS := python3 tests/run.py
 
+# Case files run on the normal kernel. The QEMU virt machine starts at EL1;
+# the Pi (real or emulated) always starts at EL2.
+ifeq ($(BOARD),qemu-virt)
+  MAIN_CASES := tests/boot.txt tests/shell.txt tests/reboot.txt tests/isolation.txt
+else
+  # shell.txt types QEMU-virt addresses (peek 0x40200000), so it's virt-only.
+  MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt
+endif
+
 test: all
 	$(MAKE) --no-print-directory KERNEL_TEST=brk all
 	$(MAKE) --no-print-directory KERNEL_TEST=abort all
 	$(MAKE) --no-print-directory KERNEL_TEST=stack all
 	$(MAKE) --no-print-directory TEST_SYSCALLS=1 all
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(ELF)" tests/boot.txt tests/shell.txt tests/reboot.txt \
-		tests/isolation.txt
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-brk/kernel.elf" tests/crash_brk.txt
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-abort/kernel.elf" tests/crash_abort.txt
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-stack/kernel.elf" tests/crash_stack.txt
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/kernel.elf" tests/syscalls.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(QEMU_IMAGE)" $(MAIN_CASES)
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-brk/$(IMAGE_NAME)" tests/crash_brk.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-abort/$(IMAGE_NAME)" tests/crash_abort.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-stack/$(IMAGE_NAME)" tests/crash_stack.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/$(IMAGE_NAME)" tests/syscalls.txt
+ifeq ($(BOARD),qemu-virt)
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
-	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(ELF)" tests/boot_el2.txt
+	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
+endif
 
 # A comma, for use inside $(subst ...) where a literal comma would split arguments.
 , := ,
+
+# ---------------------------------------------------------------------------
+# A bootable SD card for the Raspberry Pi 4 (PRD 0004 RPI-5)
+# ---------------------------------------------------------------------------
+
+# Copy everything in build/rpi4/boot/ onto a FAT32-formatted SD card.
+SDCARD_DIR := $(BUILD)/boot
+
+sdcard: all
+ifneq ($(BOARD),rpi4)
+	$(error make sdcard is for the Raspberry Pi: run make sdcard BOARD=rpi4)
+endif
+	@mkdir -p $(SDCARD_DIR)
+	python3 tools/fetch_firmware.py --hashes board/rpi4-firmware.sha256 \
+		--cache build/firmware-cache --out $(SDCARD_DIR)
+	cp board/rpi4-config.txt $(SDCARD_DIR)/config.txt
+	cp $(BIN) $(SDCARD_DIR)/kernel8.img
+	@echo "Done: copy everything in $(SDCARD_DIR)/ onto a FAT32 SD card."
 
 # ---------------------------------------------------------------------------
 # Budgets and conventions
@@ -283,7 +323,7 @@ test: all
 size: all
 	@$(SIZE) $(ELF)
 	@bytes=$$(wc -c < $(BIN)); \
-	echo "kernel.bin: $$bytes bytes (budget for $(MILESTONE): $(SIZE_BUDGET))"; \
+	echo "$(BIN_NAME): $$bytes bytes (budget for $(MILESTONE): $(SIZE_BUDGET))"; \
 	if [ $$bytes -gt $(SIZE_BUDGET) ]; then echo "OVER BUDGET"; exit 1; fi
 
 CODE_PATHS := $(wildcard cpu board drivers kernel lib user) linker.ld

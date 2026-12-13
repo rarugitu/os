@@ -1,0 +1,16 @@
+# rpi4-firmware.sha256 — the Raspberry Pi firmware files `make sdcard` downloads
+#
+# The Pi 4's GPU starts first, runs this closed-source firmware from the SD
+# card, and the firmware then loads kernel8.img. We download the files from a
+# pinned release of github.com/raspberrypi/firmware and check every file
+# against the SHA-256 hash below, so the build fails loudly if anything
+# changed (PRD 0004 RPI-5a, D3). The files are never committed to this repo.
+#
+# To move to a newer release: change the tag, run `make sdcard`, and replace
+# each hash with the one tools/fetch_firmware.py reports.
+#
+# tag: 1.20260915
+560ead37044d849325755d3684ac1f74654b3ce6450604a42df6dd832cda9ede  start4.elf
+d181d5055daebac22513d6904fa9ce21d1e99b852cc391af095ade6f0b45c400  fixup4.dat
+75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb  bcm2711-rpi-4-b.dtb
+ea69d22dedc607fee75eec57d8a4cc0f0eab93cd75393e61a64c49fbac912d02  overlays/disable-bt.dtbo
