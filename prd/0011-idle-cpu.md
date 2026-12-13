@@ -47,6 +47,9 @@ next PRD".
 
 - Interrupt-driven devices: the UART and USB stay polled, but only once per tick.
   USB through MSI is a later PRD.
+- The short busy-waits while a USB device is set up stay as they are: a hub port's reset
+  (10–500 ms), a port's power coming on (100 ms), the Pi's PCIe link at boot (0010). They
+  happen only when a device arrives, not while Heniek waits for input.
 - A scheduler, or more than one program at a time (0000).
 - Power management beyond `wfi`: no CPU frequency changes, no `PSCI CPU_SUSPEND`.
 - Other cores (SMP): they stay parked.
@@ -89,7 +92,7 @@ console_getc()                    kernel/console.c
 | GIC-2 | P0 | GICv3: wake this core's redistributor (`GICR_WAKER`), enable the timer's PPI in its SGI/PPI frame, enable system register access (`ICC_SRE_EL1`), the priority mask (`ICC_PMR_EL1`) and group 1 (`ICC_IGRPEN1_EL1`). |
 | GIC-3 | P0 | The GIC's version and addresses come from the board header (`BOARD_GIC_VERSION`, `BOARD_GICD_BASE`, `BOARD_GICC_BASE` or `BOARD_GICR_BASE`), or from the boot info record when the EFI loader found an ACPI MADT (boot info version 2). Their 2 MiB blocks are mapped as device memory (`mmu_add_region`, 0010). |
 | GIC-4 | P0 | A boot line says what was found: `GIC: v3 at 0x08000000, the CPU sleeps when idle`, or `idle: no interrupt controller found, polling`. |
-| TMR-1 | P0 | `drivers/timer.c`: `timer_wake_in(microseconds)` and `timer_stop()`, on the EL1 virtual timer (`CNTV_*`, PPI 27; Q3). When started at EL2 (the Pi), `CNTVOFF_EL2` is set to 0 before dropping to EL1, so the virtual counter equals the physical one. |
+| TMR-1 | P0 | `drivers/timer.c`: `timer_wake_in(microseconds)` and `timer_stop()`, on the EL1 virtual timer (`CNTV_*`, PPI 27; Q3). The tick is computed from `CNTFRQ_EL0`, which differs per machine: 54 MHz on a real Pi 4, 62.5 MHz in QEMU's `raspi4b`, 24 MHz in Parallels. When started at EL2 (the Pi), `CNTVOFF_EL2` is set to 0 before dropping to EL1, so the virtual counter equals the physical one. |
 
 ### Idling
 
@@ -99,7 +102,7 @@ console_getc()                    kernel/console.c
 | IDLE-2 | P0 | `console_getc()` idles between checks instead of spinning. A key is never lost: the UART's FIFO and the USB controller's event ring hold input while the CPU sleeps. |
 | IDLE-3 | P0 | `SYSCALL_MOUSE` waits, idling, until the pointer, the buttons or the key state change, or 100 ms pass. The `mouse` command's output doesn't change. |
 | IDLE-4 | P1 | `info` shows how much of the time since boot the CPU slept: `Idle         : 99.7% of the time since boot` (Q5). |
-| IDLE-5 | P0 | With no GIC, everything works as today (polling), after the message in GIC-4. |
+| IDLE-5 | P0 | With no GIC, everything works as today (polling), after the message in GIC-4. Before the GIC is used, `probe_read32()` (0010, `cpu/vectors.S`) checks that something answers at its address, so a machine without one (an emulator that leaves it out) polls instead of crashing, as the Pi kernel does in QEMU without PCIe. |
 
 ### Stopping a runaway program (Q1, step two)
 
@@ -151,9 +154,9 @@ console_getc()                    kernel/console.c
   interface's address for GICv2. The loader passes the first of each (about 40 lines).
 - **T6, size estimate:** GIC v2 + v3 ~130 lines, timer and idle ~40, the MADT in the
   loader ~40, the mouse system call ~15, `info` ~10: about 235 code lines for step one.
-  Step two adds the IRQ vector path, acknowledging, Ctrl+C and `spin`: ~110 more. The
-  kernel is at 4,874 of 5,500 lines, and 0010 part B (the Pi's PCIe and hubs) still needs
-  about 450. That's over the M6 budget (Q6).
+  Step two adds the IRQ vector path, acknowledging, Ctrl+C and `spin`: ~110 more. With
+  0010 finished (hubs and the Pi's PCIe included), the kernel is at 5,326 of 5,500 lines,
+  so M7's ~345 don't fit the M6 budget (Q6, D6).
 - **T7, CNTVOFF:** at EL1 the virtual counter is the physical one minus `CNTVOFF_EL2`,
   which only EL2 can set. QEMU and Parallels start Heniek at EL1 with a sensible value;
   on the Pi, `cpu/boot.S` sets it to 0 while still at EL2 (V5).
@@ -178,7 +181,7 @@ console_getc()                    kernel/console.c
 | D3 | Which timer | **The EL1 virtual timer** (`CNTV`, PPI 27), with `CNTVOFF_EL2` set to 0 on the Pi (T7). The recommended default; the owner didn't object. | 2026-12-13 |
 | D4 | Testing that it sleeps | **Measure QEMU's CPU time** in the test runner (TST-31): under 25% of a core at the prompt and during `mouse`. | 2026-12-13 |
 | D5 | Showing the idle time | **A line in `info`** (IDLE-4). The recommended default; the owner didn't object. | 2026-12-13 |
-| D6 | The line budget | **6,500 code lines for M7** (0000), which also makes room for 0010 part B. `MILESTONE` in the Makefile becomes M7 when M7's implementation starts. | 2026-12-13 |
+| D6 | The line budget | **6,500 code lines for M7** (0000). 0010 part B was finished inside M6's 5,500 after all (5,326), so M7 gets its ~345 lines with room to spare. `MILESTONE` in the Makefile becomes M7 when M7's implementation starts. | 2026-12-13 |
 
 ## Open questions
 
@@ -234,3 +237,6 @@ None. Q1–Q6 became D1–D6. (Kept below for the record.)
   prompt.
 - 2026-12-13: Q&A: decided D1–D6 (both steps, 1 ms tick, virtual timer, CPU-time test,
   idle time in `info`, 6,500-line budget).
+- 2026-12-13: Brought up to date with 0010 finished (hubs, the Pi's PCIe, checked on a real
+  Pi): the size estimate (T6, D6), USB's set-up busy-waits as a non-goal, the probe for
+  a missing GIC (IDLE-5), and each machine's timer frequency (TMR-1).

@@ -118,7 +118,7 @@ free (0006).
 | M4 | ≤ 24 KiB | ≤ 2,000 |
 | M5 | ≤ 24 KiB, plus ≤ 4 KiB for the EFI loader (0007 D4) | ≤ 2,400 |
 | M6 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader (0008 D6, D8) | ≤ 5,500 |
-| M7 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader | ≤ 6,500, which also makes room for 0010 part B (0011 D6) |
+| M7 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader | ≤ 6,500 (0011 D6) |
 
 ## Security model
 
