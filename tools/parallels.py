@@ -49,7 +49,7 @@ One-time setup of the Heniek VM in Parallels Desktop (any edition):
                  and the mode to "Server" (Parallels creates the socket).
       Hardware > Boot Order    : CD/DVD first.
  5. Close the window and click Continue. The VM boots; its window says
-    "Heniek EFI loader: starting Heniek on the serial port."
+    "Heniek EFI loader: starting Heniek.", then shows Heniek's console.
  6. From now on, run:  make parallels
     It rebuilds {iso} in place, starts the VM if needed, and connects
     this terminal to Heniek. If the VM was already running an older build,

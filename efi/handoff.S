@@ -14,7 +14,8 @@
  *   4. Clean and invalidate those blocks again. The CPU may have fetched
  *      lines into the cache "speculatively" in the meantime; if they stayed,
  *      the kernel would see stale data once it turns the caches back on.
- *   5. Forget all cached instructions, and jump.
+ *   5. Forget all cached instructions, and jump, with the boot info
+ *      record's address in x0 (efi/boot_info.h).
  *
  * The same care, the other way round, is in cpu/mmu.c's sync_instruction_cache.
  *
@@ -53,9 +54,10 @@ efi_clean_to_memory:
     ret
 
 /*
- * efi_handoff(entry, start, end): never returns.
+ * efi_handoff(entry, start, end, boot_info): never returns.
  *   x0 = the kernel's first instruction (KERNEL_BASE)
- *   x1, x2 = the memory range the kernel will use (kernel and user blocks)
+ *   x1, x2 = the memory range the kernel will use (boot info, kernel, user)
+ *   x3 = the boot info record, for the kernel to find in x0
  */
     .global efi_handoff
 efi_handoff:
@@ -63,6 +65,7 @@ efi_handoff:
     mov     x19, x0
     mov     x20, x1
     mov     x21, x2
+    mov     x22, x3
 
     CACHE_RANGE civac, x1, x2       // 2. clean (and invalidate) the kernel's memory
 
@@ -84,4 +87,5 @@ efi_handoff:
     ic      iallu                   // 5. forget all cached instructions
     dsb     sy
     isb
+    mov     x0, x22                 // the kernel finds the boot info record in x0
     br      x19                     // into cpu/boot.S, as on every other board

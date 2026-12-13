@@ -1,0 +1,14 @@
+# noscreen.txt — no framebuffer from the GPU: serial only (PRD 0009 TST-17)
+#
+# A test kernel (KERNEL_TEST=noscreen) makes every mailbox reply look like
+# an error. The kernel must say there's no screen, and carry on as usual.
+
+< ^Screen: none \(the GPU's mailbox didn't work\)\.$
+< ^MMU on: kernel memory is protected from user programs\.$
+< ^> $
+> info
+< ^Screen +: none$
+> echo still here
+< ^still here$
+> poweroff
+= 0

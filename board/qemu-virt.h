@@ -42,6 +42,11 @@
  * (KERNEL_TEST=abort): the first byte after the end of RAM. */
 #define BOARD_UNMAPPED_ADDRESS 0x48000000UL
 
+/* The screen (PRD 0009): started through the EFI loader with UEFI firmware
+ * and a display (`-device ramfb`), the loader passes the framebuffer in its
+ * boot info record. Started with `make run`, there's no record: serial only. */
+#define BOARD_SCREEN_FROM_BOOT_INFO 1
+
 /* PSCI conduit (board/psci.c): QEMU answers smc when the machine starts at
  * EL2 (-M virt,virtualization=on), and hvc when it starts at EL1. */
 #define BOARD_PSCI_USES_SMC (kernel_boot_el == 2)

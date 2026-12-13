@@ -23,6 +23,8 @@
  *                 everything else    not mapped
  *   user        one 2 MiB block  EL0 + EL1 read/write, EL0-executable,
  *                                never executable by the kernel (PXN)
+ *   screen      2 MiB blocks     the framebuffer, if there is one (PRD 0009):
+ *                                EL1 only, never executable, not cached
  *   anything else: not mapped -> any access faults
  *
  * How the CPU finds a translation (4 KiB granule, 39-bit addresses):
@@ -65,6 +67,7 @@
 #define DESC_PAGE        (3UL << 0)  /* level 3: maps one 4 KiB page */
 #define DESC_ATTR_DEVICE (0UL << 2)  /* memory type: MAIR slot 0 (device) */
 #define DESC_ATTR_NORMAL (1UL << 2)  /* memory type: MAIR slot 1 (normal RAM) */
+#define DESC_ATTR_UNCACHED (2UL << 2) /* memory type: MAIR slot 2 (normal, not cached) */
 #define DESC_AP_KERNEL_RW (0UL << 6) /* access: EL1 read/write, EL0 nothing */
 #define DESC_AP_ALL_RW   (1UL << 6)  /* access: EL1 and EL0 read/write */
 #define DESC_AP_KERNEL_RO (2UL << 6) /* access: EL1 read-only, EL0 nothing */
@@ -85,6 +88,8 @@
                        DESC_AP_ALL_RW | DESC_PXN)
 #define DEVICE_MEMORY (DESC_BLOCK | DESC_ATTR_DEVICE | DESC_ACCESS_FLAG | DESC_AP_KERNEL_RW | \
                        DESC_UXN | DESC_PXN)
+#define FRAMEBUFFER_MEMORY (DESC_BLOCK | DESC_ATTR_UNCACHED | DESC_ACCESS_FLAG | DESC_AP_KERNEL_RW | \
+                            DESC_UXN | DESC_PXN)
 
 /* ---- System register values ----------------------------------------- */
 
@@ -92,10 +97,15 @@
  * types that entries refer to by number (DESC_ATTR_*).
  *   slot 0 = 0x04 "Device-nGnRE": no caching, no merging or reordering of
  *            accesses: what device registers need.
- *   slot 1 = 0xff "Normal, write-back cacheable": ordinary fast RAM. */
+ *   slot 1 = 0xff "Normal, write-back cacheable": ordinary fast RAM.
+ *   slot 2 = 0x44 "Normal, non-cacheable": for the screen's framebuffer
+ *            (PRD 0009 SCR-3). Writes go straight to memory, where the GPU
+ *            reads them, but the CPU may still merge neighbouring writes
+ *            into bigger ones ("write combining"), which keeps drawing fast. */
 #define MAIR_DEVICE_nGnRE 0x04UL
 #define MAIR_NORMAL_WB    0xffUL
-#define MAIR_VALUE        ((MAIR_NORMAL_WB << 8) | (MAIR_DEVICE_nGnRE << 0))
+#define MAIR_NORMAL_NC    0x44UL
+#define MAIR_VALUE        ((MAIR_NORMAL_NC << 16) | (MAIR_NORMAL_WB << 8) | (MAIR_DEVICE_nGnRE << 0))
 
 /* TCR_EL1 (Translation Control Register): the shape of our tables. */
 #define TCR_T0SZ_39_BITS  (25UL << 0)  /* addresses are 64 - 25 = 39 bits: walks start at level 1 */
@@ -183,6 +193,22 @@ static void map_kernel(uint64_t *level1)
     level2[(block / BLOCK_SIZE) % ENTRIES_PER_TABLE] = (uint64_t)level3 | DESC_TABLE;
 }
 
+/* Map the screen's framebuffer as whole 2 MiB blocks around it. It must not
+ * share a block with anything already mapped (the kernel, the shell, devices):
+ * a block has one memory type and one set of permissions. */
+static void map_framebuffer(uint64_t *level1, uint64_t base, uint64_t size)
+{
+    uint64_t first = base & ~(BLOCK_SIZE - 1);
+    uint64_t end = (base + size + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
+    for (uint64_t a = first; a < end; a += BLOCK_SIZE) {
+        uint64_t *entry = &level2_table_for(level1, a)[(a / BLOCK_SIZE) % ENTRIES_PER_TABLE];
+        if (*entry & DESC_VALID) {
+            panic("mmu: the framebuffer at %lx overlaps memory that's already mapped", base);
+        }
+        *entry = a | FRAMEBUFFER_MEMORY;
+    }
+}
+
 /* Load the tables into the CPU and switch the MMU and caches on (MMU-5). */
 static void enable_mmu(uint64_t *level1)
 {
@@ -209,17 +235,44 @@ static void enable_mmu(uint64_t *level1)
     isb();
 }
 
-void mmu_init(void)
+void mmu_init(uint64_t framebuffer_base, uint64_t framebuffer_size)
 {
     uint64_t *level1 = allocate_table();
 
     map_blocks(level1, BOARD_DEVICE_BASE, BOARD_DEVICE_SIZE, DEVICE_MEMORY);
     map_kernel(level1);
     map_blocks(level1, (uint64_t)__user_base, USER_MEMORY_SIZE, USER_MEMORY);
+    if (framebuffer_size != 0) {
+        map_framebuffer(level1, framebuffer_base, framebuffer_size);
+    }
 
     /* Make sure the table writes have reached memory before the MMU reads them. */
     dsb_ish();
     enable_mmu(level1);
+}
+
+/* The smallest data cache line, in bytes. CTR_EL0 (Cache Type Register)
+ * bits 19:16 hold its log2, counted in 4-byte words. */
+static uint64_t data_cache_line(void)
+{
+    return 4UL << ((read_sysreg(ctr_el0) >> 16) & 0xf);
+}
+
+/*
+ * Before another device (the Pi's GPU) reads memory we wrote, push our writes
+ * out of the data cache ("clean"); after it wrote memory we want to read,
+ * throw away our old cached copy ("invalidate"). "dc civac" does both, line
+ * by line, all the way to RAM ("the Point of Coherency").
+ */
+void cache_clean_invalidate(const void *start, uint64_t length)
+{
+    uint64_t line = data_cache_line();
+    uint64_t address = (uint64_t)start & ~(line - 1);
+
+    for (; address < (uint64_t)start + length; address += line) {
+        __asm__ volatile("dc civac, %0" : : "r"(address) : "memory");
+    }
+    dsb_ish();
 }
 
 /*
@@ -232,9 +285,7 @@ void mmu_init(void)
  */
 void sync_instruction_cache(const void *start, uint64_t length)
 {
-    /* CTR_EL0 (Cache Type Register) bits 19:16: log2 of the smallest data
-     * cache line, in 4-byte words. */
-    uint64_t line = 4UL << ((read_sysreg(ctr_el0) >> 16) & 0xf);
+    uint64_t line = data_cache_line();
     uint64_t address = (uint64_t)start & ~(line - 1);
 
     for (; address < (uint64_t)start + length; address += line) {

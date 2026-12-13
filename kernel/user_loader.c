@@ -27,6 +27,7 @@
 #include "cpu/cpu.h"
 #include "cpu/exceptions.h"
 #include "cpu/mmu.h"
+#include "drivers/screen.h"
 #include "lib/string.h"
 
 /* Defined in kernel/user_image.S: the shell's bytes, inside the kernel image. */
@@ -65,6 +66,7 @@ __attribute__((noreturn)) void user_program_fault(const struct trap_frame *frame
 
     /* FAR_EL1 only means something for memory faults; otherwise it holds
      * whatever an earlier fault left there, so we print "-" instead. */
+    screen_set_colour(COLOUR_WARNING); /* yellow on the screen (SCR-11) */
     kprintf("\n[user fault: EC=0x%02x (%s) FAR=", ec, exception_class_name(ec));
     if (ec == EC_INSTRUCTION_ABORT_LOWER || ec == EC_DATA_ABORT_LOWER) {
         kprintf("%lx", fault_address);
@@ -73,5 +75,6 @@ __attribute__((noreturn)) void user_program_fault(const struct trap_frame *frame
     }
     kprintf(" ELR=%lx]\n", frame->elr);
     kprintf("[the kernel is fine; restarting the shell]\n");
+    screen_set_colour(COLOUR_NORMAL);
     user_program_start();
 }

@@ -1,0 +1,29 @@
+# screen.txt — the console on the Pi's HDMI screen, under QEMU raspi4b (PRD 0009 TST-15, TST-16)
+#
+# QEMU emulates the Pi's GPU mailbox and its framebuffer, at 640x480 unless
+# asked otherwise: 80x30 characters. `?` steps read the screen (tests/run.py),
+# `<` steps the serial port: both must show the same console.
+
+< ^Screen: 640x480 pixels, 80x30 characters\.$
+< ^> $
+? \A\S*Heniek \S+ \(EL1, timer \d+ Hz\)$
+? ^Screen: 640x480 pixels, 80x30 characters\.$
+
+# what's typed over serial is echoed on the screen, and so is the answer
+> info
+< ^Screen +: 640x480, 32 bpp, 80x30 characters$
+? ^> info$
+? ^Screen +: 640x480, 32 bpp, 80x30 characters$
+
+# a user fault report appears on the screen too
+> fault kread
+< ^\[user fault: EC=0x24
+? ^\[user fault: EC=0x24 \(data abort from a lower EL\) FAR=80000 
+
+# 80 rows of hexdump scroll the screen: the last one ends up just above the
+# prompt, on the bottom row (\Z: the end of the screen's text)
+> peek 0x200000 1280
+< ^002004f0:
+? ^002004f0: [0-9a-f]{8} .*\n> ?\Z
+> poweroff
+= 0

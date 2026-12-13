@@ -18,6 +18,16 @@ extern uint64_t kernel_boot_ticks;
 /* Formatted output to the serial console (see lib/printf.h for the formats). */
 void kprintf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
+/* Send one character to every console: the serial port and the screen (kernel/console.c). */
+void console_putc(char c);
+
+/* The EFI loader's boot info record (kernel/boot_info.c, efi/boot_info.h).
+ * boot_info_read() checks and copies it, before the MMU is on; boot_info()
+ * returns our copy, or 0 if the kernel wasn't started by the EFI loader. */
+struct boot_info;
+void boot_info_read(uint64_t address);
+const struct boot_info *boot_info(void);
+
 /* Print a message and the caller's address, then stop the machine (EXC-4). */
 __attribute__((noreturn)) void panic(const char *format, ...)
     __attribute__((format(printf, 1, 2)));

@@ -7,10 +7,13 @@
  * control of the machine (memory, screen, devices) until the application
  * says it's done. This file is that application. Its job, in order:
  *
- *   1. say hello on the firmware's console (the VM window),
+ *   1. find the screen (the firmware's Graphics Output Protocol, GOP) and
+ *      say hello on the firmware's console (the VM window),
  *   2. check that the UART is where board/<board>.h says (ACPI DBG2 table),
  *   3. ask the firmware for exactly the memory the kernel needs,
  *   4. copy the kernel there (it's embedded in this file: efi/kernel_image.S),
+ *      and write down what the kernel needs to know (the screen, PCIe) in a
+ *      boot info record just below it (efi/boot_info.h),
  *   5. tell the firmware to step aside (ExitBootServices),
  *   6. switch the MMU and caches off and jump (efi/handoff.S).
  *
@@ -28,16 +31,24 @@
 #include <stdarg.h>
 #include <stdint.h>
 
+#include "efi/boot_info.h"
 #include "efi/efi.h"
 #include "efi/loader.h"
 #include "board/board.h"
 #include "lib/printf.h"
 #include "lib/string.h"
 
-/* Passed in by the Makefile: the kernel's and the shell's addresses. */
-#define USER_MEMORY_SIZE (2UL * 1024 * 1024)
-#define MEMORY_START     KERNEL_BASE_ADDRESS
-#define MEMORY_END       (USER_BASE_ADDRESS + USER_MEMORY_SIZE)
+/* Passed in by the Makefile: the kernel's and the shell's addresses. The
+ * memory we claim starts one page lower, with the boot info record. */
+#define USER_MEMORY_SIZE  (2UL * 1024 * 1024)
+#define BOOT_INFO_ADDRESS (KERNEL_BASE_ADDRESS - BOOT_INFO_BELOW_KERNEL)
+#define MEMORY_START      BOOT_INFO_ADDRESS
+#define MEMORY_END        (USER_BASE_ADDRESS + USER_MEMORY_SIZE)
+
+/* The largest screen mode we switch to (PAR-1): the kernel's text grid
+ * covers up to 1920x1080 (drivers/screen.c). */
+#define LARGEST_WIDTH  1920
+#define LARGEST_HEIGHT 1080
 
 /* ACPI: the GUID under which UEFI publishes the ACPI 2.0+ tables, written
  * as the bytes appear in memory (8868e871-e4f1-11d3-bc22-0080c73c8881). */
@@ -52,6 +63,10 @@ static const uint8_t acpi_20_guid[16] = {0x71, 0xe8, 0x68, 0x88, 0xf1, 0xe4, 0xd
 #define ADDRESS_FIELD         4   /* address structure: where the 64-bit address is */
 #define PORT_TYPE_SERIAL      0x8000
 
+/* GOP's GUID, as bytes in memory (9042a9de-23dc-4a38-96fb-7aded080516a). */
+const uint8_t gop_guid[16] = {0xde, 0xa9, 0x42, 0x90, 0xdc, 0x23, 0x38, 0x4a,
+                              0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a};
+
 #define MEMORY_MAP_BYTES  (32 * 1024)
 #define EXIT_ATTEMPTS     3       /* tries at ExitBootServices (see step 5) */
 #define CONVENTIONAL_MEMORY 7     /* memory-map type of free RAM */
@@ -64,10 +79,12 @@ extern char efi_image_start[], __efi_image_end[];
 
 /* From efi/handoff.S. */
 void efi_clean_to_memory(uint64_t start, uint64_t end);
-__attribute__((noreturn)) void efi_handoff(uint64_t entry, uint64_t start, uint64_t end);
+__attribute__((noreturn)) void efi_handoff(uint64_t entry, uint64_t start, uint64_t end,
+                                           uint64_t boot_info);
 
 struct efi_system_table *system_table;
 static uint8_t memory_map[MEMORY_MAP_BYTES];
+static struct boot_info info; /* filled in here, copied below the kernel in step 4 */
 
 /* Debug builds can also echo everything they print to the serial port, so
  * the probe's report can be copied from `make parallels`. Only on boards
@@ -192,6 +209,66 @@ static uint64_t dbg2_serial_address(void)
     return 0;
 }
 
+/* ---- The screen (PAR-1, PAR-5) ------------------------------------------------ */
+
+/* Can the kernel draw in this mode? Only with 32-bit pixels in one of the two
+ * byte orders it knows, not "bit masks" or "BLT only" (no framebuffer at all). */
+static int usable(const struct efi_gop_mode_info *mode)
+{
+    return mode->pixel_format == EFI_PIXEL_RGBX || mode->pixel_format == EFI_PIXEL_BGRX;
+}
+
+/* Find the screen, switch to the biggest usable mode up to 1920x1080 if it's
+ * bigger than the current one, and note the framebuffer in the boot info.
+ * Switching modes clears the screen, so this runs before we print anything. */
+static void find_screen(void)
+{
+    struct efi_gop *gop = 0;
+    if (system_table->boot_services->locate_protocol(gop_guid, 0, (void **)&gop) != EFI_SUCCESS ||
+        !gop) {
+        return; /* no screen: info.pixel_format stays BOOT_INFO_PIXELS_NONE */
+    }
+    uint32_t best = gop->current->mode;
+    uint64_t best_pixels = (uint64_t)gop->current->info->width * gop->current->info->height;
+    for (uint32_t number = 0; number < gop->current->max_mode; number++) {
+        uint64_t size;
+        struct efi_gop_mode_info *mode;
+        if (gop->query_mode(gop, number, &size, &mode) == EFI_SUCCESS && usable(mode) &&
+            mode->width <= LARGEST_WIDTH && mode->height <= LARGEST_HEIGHT &&
+            (uint64_t)mode->width * mode->height > best_pixels) {
+            best = number;
+            best_pixels = (uint64_t)mode->width * mode->height;
+        }
+    }
+    if (best != gop->current->mode) {
+        gop->set_mode(gop, best); /* if it fails, the current mode stays: fine too */
+    }
+
+    struct efi_gop_mode *current = gop->current;
+    if (!usable(current->info)) {
+        return;
+    }
+    info.pixel_format = current->info->pixel_format == EFI_PIXEL_RGBX ? BOOT_INFO_PIXELS_RGBX
+                                                                      : BOOT_INFO_PIXELS_BGRX;
+    info.framebuffer = current->framebuffer_base;
+    info.framebuffer_size = current->framebuffer_size;
+    info.width = current->info->width;
+    info.height = current->info->height;
+    info.pixels_per_line = current->info->pixels_per_line;
+}
+
+/* Where PCIe's configuration space is (the first MCFG entry), for the USB
+ * driver (PRD 0010 PCI-5). No MCFG table: pcie_ecam stays 0. */
+static void find_pcie(void)
+{
+    const uint8_t *mcfg = find_acpi_table("MCFG");
+    if (mcfg && read_u32(mcfg + ACPI_LENGTH) >= MCFG_FIRST_ENTRY + MCFG_ENTRY_SIZE) {
+        info.pcie_ecam = read_u64(mcfg + MCFG_FIRST_ENTRY);
+        info.pcie_first_bus = mcfg[MCFG_FIRST_ENTRY + MCFG_START_BUS];
+        info.pcie_last_bus = mcfg[MCFG_FIRST_ENTRY + MCFG_END_BUS];
+    }
+}
+
 /* ---- The memory map --------------------------------------------------------- */
 static efi_status get_memory_map(uint64_t *map_key, uint64_t *map_size,
                                  uint64_t *descriptor_size)
@@ -224,8 +301,16 @@ static void print_free_memory(void)
 efi_status efi_main(efi_handle image, struct efi_system_table *table)
 {
     system_table = table;
-    print("\nHeniek EFI loader: starting Heniek on the serial port.\n");
-    print("Its console is the VM's serial port, not this screen (docs/parallels.md).\n");
+
+    /* 1. The screen first: changing its mode would wipe what we print. */
+    find_screen();
+    print("\nHeniek EFI loader: starting Heniek.\n");
+    if (info.pixel_format != BOOT_INFO_PIXELS_NONE) {
+        print("Its console: the serial port, and this screen (%ux%u) once it starts.\n",
+              info.width, info.height);
+    } else {
+        print("No usable screen (GOP): Heniek's console is the serial port only.\n");
+    }
 
     /* 2. Is the UART where the board header says? Fail loudly if not. */
     uint64_t uart = dbg2_serial_address();
@@ -256,11 +341,15 @@ efi_status efi_main(efi_handle image, struct efi_system_table *table)
     print_free_memory();
 #endif
 
-    /* 4. Copy the kernel to its address. */
+    /* 4. Copy the kernel to its address, and the boot info record below it. */
     uint64_t kernel_size = (uint64_t)(kernel_image_end - kernel_image_start);
-    memcpy((void *)MEMORY_START, kernel_image_start, kernel_size);
-    print("Kernel copied to %lx (%lu bytes). Handing over; this screen stays as it is.\n",
-          MEMORY_START, kernel_size);
+    memcpy((void *)KERNEL_BASE_ADDRESS, kernel_image_start, kernel_size);
+    find_pcie();
+    memcpy(info.magic, BOOT_INFO_MAGIC, BOOT_INFO_MAGIC_LENGTH);
+    info.version = BOOT_INFO_VERSION;
+    memcpy((void *)BOOT_INFO_ADDRESS, &info, sizeof(info));
+    print("Kernel copied to %lx (%lu bytes). Handing over.\n", KERNEL_BASE_ADDRESS,
+          kernel_size);
 
     /* 5. Say goodbye to the firmware. ExitBootServices needs the "key" of
      * the latest memory map. If anything changed the map in between, the
@@ -284,5 +373,5 @@ efi_status efi_main(efi_handle image, struct efi_system_table *table)
     /* 6. The firmware is gone. Make our own code safe to run with the caches
      * off, then switch them off and jump (efi/handoff.S). */
     efi_clean_to_memory((uint64_t)efi_image_start, (uint64_t)__efi_image_end);
-    efi_handoff(MEMORY_START, MEMORY_START, MEMORY_END);
+    efi_handoff(KERNEL_BASE_ADDRESS, MEMORY_START, MEMORY_END, BOOT_INFO_ADDRESS);
 }

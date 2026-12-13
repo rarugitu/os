@@ -25,8 +25,10 @@ real paths filled in:
      mode **Server**, so Parallels creates the socket and `make parallels` connects to it.
    - **Boot Order:** CD/DVD first.
 4. Close the window and click **Continue**. The VM's window shows
-   "Heniek EFI loader: starting Heniek on the serial port." That's all it will show:
-   Heniek's console is the serial port.
+   "Heniek EFI loader: starting Heniek.", and a moment later Heniek's console: the
+   banner and the `>` prompt. The window is a screen only, for now: you type over the
+   serial port, with `make parallels` below (typing in the window comes with the USB
+   keyboard, PRD 0010).
 
 ## Every time after that
 
@@ -43,6 +45,8 @@ Connected to Heniek's serial port. Press Enter for a prompt; Ctrl-] disconnects.
 CPU          : ...
 ```
 
+- Everything you see in the terminal also appears in the VM's window (1024×768, 128×48
+  characters), with the banner in cyan and fault reports in yellow (PRD 0009).
 - **Ctrl-]** disconnects; the VM keeps running. `make parallels` reconnects.
 - `poweroff` stops the VM. `reboot` restarts it, which also boots a newer build if
   you rebuilt the image in the meantime.
@@ -59,6 +63,8 @@ The loader checks what it can before handing over, and says so on the VM's scree
 |--------------------|---------|------------|
 | `ERROR: the firmware says the UART is at X, but board/parallels.h says Y` | Parallels moved its serial port | Put X into `BOARD_UART_BASE` and `BOARD_DEVICE_BASE` in `board/parallels.h`, and open an issue |
 | `ERROR: memory ... isn't free`, then a list of free ranges | The kernel's fixed address is taken in this VM | Report the list; the addresses live in the Makefile (`KERNEL_BASE`, `USER_BASE`) |
+| `No usable screen (GOP)` | The VM's firmware offers no framebuffer | Heniek still runs, on the serial port only. Check **Hardware > Graphics** is on its default setting, and report what it is |
+| The loader's messages stay, but no Heniek banner appears in the window | The window doesn't show the firmware's framebuffer after the loader hands over (PRD 0009 V7) | Heniek is still running on the serial port. Report your **Hardware > Graphics** setting |
 | Nothing from Heniek at all | The VM didn't boot the ISO | Check that CD/DVD is first in the boot order and that the ISO is attached |
 | `make parallels` says the serial socket didn't appear | The VM isn't running, or its serial port isn't the socket | Start the VM and check step 3 above |
 
