@@ -91,6 +91,7 @@ These are deliberately excluded to keep the OS tiny. Each could get its own futu
 | **M3: Isolation** | MMU on, kernel/user split, the shell moves to EL0, system calls | 0005, 0003 | Every `fault` test kills and restarts the shell while the kernel keeps running. |
 | **M4: Metal** | Raspberry Pi board layer, SD-card image | 0004 | Shell prompt (in user mode) on a real Pi over a USB-serial adapter. |
 | **M5: Parallels** | EFI loader, Parallels board layer, one-command runs on a Mac | 0007 | After a one-time VM setup, `make parallels` reaches the prompt in a Parallels Standard VM; CI boots the EFI loader under QEMU + edk2. |
+| **M6** *(draft, name open)* | A ready-to-write disk image, a safe one-command writer on macOS | 0008 | A Pi 4B boots from a USB stick written with Etcher, Raspberry Pi Imager or `make usb`; CI checks the image and boots the kernel taken out of it. |
 
 Likely next PRDs (not yet written): timer and GIC interrupts (so a looping user
 program can be stopped), a simple page allocator, multiple user programs with
@@ -160,5 +161,6 @@ None at the moment.
 - 2026-12-13: Initial draft.
 - 2026-12-13: Added M3 Isolation (0005, kernel/user split). The Raspberry Pi port moves to M4. Added per-milestone size budgets and a security-model section.
 - 2026-12-13: Added M5 Parallels (0007) and its budgets.
+- 2026-12-13: Added the M6 draft (0008, booting from a USB stick).
 - 2026-12-13: Decided D1–D4 (the name is Grazie, MIT license, Pi 4B, budget counts the whole image).
 - 2026-12-13: Grazie is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.
