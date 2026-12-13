@@ -319,6 +319,11 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   than the 16 Heniek had room for (QEMU and Parallels ask for few): `MAX_SCRATCHPADS` is
   64 now, and the linker checks that the kernel, `.dma` pages included, ends below user
   memory.
+- **Second run:** `usb: device on port 1: the port didn't reset`. Every write to a port's
+  status register wrote "port power" as 0, because the preserve mask left bit 9 out. QEMU
+  and Parallels keep their ports powered whatever we write; the VL805 switched the port
+  (and the Pi's hub on it) off. Fixed, and after switching a port on, the driver waits
+  100 ms for its device to connect.
 - **Not yet checked on hardware:** the rest of V1–V4 (devices behind the Pi's hub). The
   board README lists what a good boot prints.
 

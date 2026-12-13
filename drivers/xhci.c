@@ -71,7 +71,12 @@
 #define PORT_SPEED_SHIFT 10
 #define PORT_SPEED_MASK  0xf
 #define PORT_CHANGES   0x00fe0000u /* "something changed" bits 17-23: write 1 to clear */
-#define PORT_PRESERVE  0x4e00fde9u /* bits to write back unchanged (Linux's "neutral" state) */
+/* The bits to write back as they are: read-only ones, and the ones that keep
+ * a setting, port power (bit 9) above all. Leaving power out switches the
+ * port off on every write, on controllers that let us switch it (the Pi's
+ * VL805; QEMU's and Parallels' keep power on whatever we write). Not in it:
+ * "enabled" (writing 1 disables the port), reset, and the change bits. */
+#define PORT_PRESERVE  0x4f00ffe9u
 #define PORT_CONNECT_CHANGE (1u << 17)
 #define PORT_RESET_CHANGE (1u << 21)
 /* The "USB legacy support" extended capability (USB-7, xHCI 4.22.1). */
@@ -142,6 +147,7 @@
 #define MAX_CONTEXTS    33 /* input control + slot + 31 endpoints */
 #define BIG_CONTEXT     64 /* bytes per context, the larger of the two sizes */
 #define TIMEOUT_MS      1000
+#define POWER_ON_MS     100 /* after switching a port on: time to connect (USB 2.0, 7.1.7.3) */
 #define MS_PER_SECOND   1000
 
 struct trb {
@@ -466,11 +472,19 @@ int xhci_init(uint64_t registers)
         return -1;
     }
 
-    /* Power every port (most controllers already did). */
+    /* Power every port (most controllers already did), and if we switched
+     * one on, give its device time to connect before usb.c looks. */
+    int switched_on = 0;
     for (int port = 1; port <= port_count; port++) {
         uint64_t portsc = operational + OP_PORTSC + (uint64_t)(port - 1) * PORT_STRIDE;
         if (!(read32(portsc) & PORT_POWER)) {
             write32(portsc, (read32(portsc) & PORT_PRESERVE) | PORT_POWER);
+            switched_on = 1;
+        }
+    }
+    if (switched_on) {
+        uint64_t end = read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) * POWER_ON_MS / MS_PER_SECOND;
+        while (!passed(end)) {
         }
     }
     return port_count;
