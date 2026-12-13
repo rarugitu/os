@@ -20,4 +20,8 @@ int gic_init(void);
 uint32_t gic_acknowledge(void);
 void gic_end(uint32_t interrupt);
 
+/* With interrupts masked (the kernel): acknowledge and finish whatever is
+ * waiting, so the next wfi sleeps until something new comes (kernel/idle.c). */
+void gic_clear_pending(void);
+
 #endif /* DRIVERS_GIC_H */

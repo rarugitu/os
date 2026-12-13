@@ -12,7 +12,14 @@
  *
  * Each interrupt is switched on or off, has a priority (lower = more
  * urgent), and a core only hears interrupts more urgent than its "priority
- * mask". Heniek switches on exactly one: the timer's.
+ * mask". Heniek switches on exactly one: the timer's. Everything else is
+ * switched off first, whatever the firmware left on.
+ *
+ * An interrupt that reached the core stays "pending" at the GIC until the
+ * core acknowledges it ("which one?", IAR) and finishes it ("done", EOIR).
+ * On QEMU the timer's interrupt also goes away when the timer is set again,
+ * but in Parallels it stays until acknowledged, and then every wfi returns
+ * at once. So the idle loop acknowledges it every time (gic_clear_pending).
  *
  * Two generations of GIC matter here, set up differently:
  *
@@ -50,6 +57,11 @@
 #define GICD_TYPER         0x0004 /* read only to see whether anything answers */
 #define GROUP              0x0080 /* 1 = group 1: the group a non-secure OS handles */
 #define ENABLE_SET         0x0100
+#define ENABLE_CLEAR       0x0180    /* 1 = switch this one off */
+#define TYPER_LINES        0x1f      /* GICD_TYPER: (words of 32 interrupts) - 1 */
+#define GICR_CTLR_BUSY     (1u << 3) /* GICR_CTLR "RWP": a write still taking effect */
+#define ALL_ONES           0xffffffffu
+#define MAX_PENDING        32        /* gic_clear_pending gives up after this many */
 #define PRIORITY           0x0400
 #define CTLR_GROUPS        3u        /* enable groups 0 and 1 (a non-secure OS sees only 1) */
 #define CTLR_V3_ROUTING    (1u << 4) /* GICv3: "ARE", affinity routing, the v3 way */
@@ -125,6 +137,14 @@ static int wait_for_clear(uint64_t address, uint32_t bits)
  * GICv3's ICC_IAR1 answers only for "group 1", so there it goes in group 1.
  * GICv2 we leave alone: the Pi's firmware already put everything in group 1,
  * and on QEMU group 0 is what a GICv2 without security hands to IRQs. */
+/* Switch off every interrupt in `words` x 32 of them, from `registers`. */
+static void disable_all(uint64_t registers, uint32_t words)
+{
+    for (uint32_t i = 0; i < words; i++) {
+        write32(registers + ENABLE_CLEAR + i * 4, ALL_ONES);
+    }
+}
+
 static void enable_timer(uint64_t registers, int group1)
 {
     if (group1) {
@@ -140,6 +160,7 @@ static int start_v2(uint64_t gicd)
         return -1;
     }
     write32(gicd + GICD_CTLR, CTLR_GROUPS);
+    disable_all(gicd, (read32(gicd + GICD_TYPER) & TYPER_LINES) + 1);
     enable_timer(gicd, 0);
     write32(gicc + GICC_PMR, PRIORITY_MASK);
     write32(gicc + GICC_CTLR, CTLR_GROUPS);
@@ -171,12 +192,15 @@ static int start_v3(uint64_t gicd, uint64_t gicr)
         wait_for_clear(gicd + GICD_CTLR, CTLR_BUSY);
     }
     write32(gicd + GICD_CTLR, read32(gicd + GICD_CTLR) | CTLR_GROUPS);
+    disable_all(gicd, (read32(gicd + GICD_TYPER) & TYPER_LINES) + 1); /* shared ones */
     wait_for_clear(gicd + GICD_CTLR, CTLR_BUSY);
     /* Wake our redistributor, and switch the timer on there. */
     write32(gicr + GICR_WAKER, read32(gicr + GICR_WAKER) & ~WAKER_SLEEP);
     if (wait_for_clear(gicr + GICR_WAKER, WAKER_ASLEEP) != 0) {
         return -1;
     }
+    disable_all(gicr + GICR_PRIVATE, 1); /* this core's own, 0-31 */
+    wait_for_clear(gicr, GICR_CTLR_BUSY);
     enable_timer(gicr + GICR_PRIVATE, 1);
     /* The CPU interface, through system registers. */
     ICC_WRITE(ICC_SRE_EL1, ICC_READ(ICC_SRE_EL1) | SRE_ON);
@@ -200,6 +224,7 @@ static int timer_reaches_us(void)
     for (int i = 0; i < WAIT_LOOPS; i++) {
         if (read_sysreg(isr_el1) & ISR_IRQ) {
             timer_stop();
+            gic_clear_pending(); /* or it stays pending, in Parallels */
             return 0;
         }
     }
@@ -241,11 +266,12 @@ int gic_init(void)
         kprintf("idle: no interrupt controller found, polling\n");
         return -1;
     }
+    version = found_version >= 3 ? 3 : 2; /* gic_acknowledge needs it from here on */
     if (timer_reaches_us() != 0) {
+        version = 0;
         kprintf("idle: the timer's interrupt doesn't arrive, polling\n");
         return -1;
     }
-    version = found_version >= 3 ? 3 : 2;
     kprintf("GIC: v%d at 0x%08lx%s, the CPU sleeps when idle\n", version, gicd, source);
     return 0;
 }
@@ -256,6 +282,17 @@ uint32_t gic_acknowledge(void)
         return (uint32_t)ICC_READ(ICC_IAR1_EL1) & ICC_ID_MASK;
     }
     return read32(gicc + GICC_IAR) & GICC_ID_MASK;
+}
+
+void gic_clear_pending(void)
+{
+    for (int i = 0; i < MAX_PENDING; i++) { /* a limit, in case one keeps coming back */
+        uint32_t interrupt = gic_acknowledge();
+        if (interrupt >= GIC_SPECIAL) {
+            return; /* nothing (more) waiting */
+        }
+        gic_end(interrupt);
+    }
 }
 
 void gic_end(uint32_t interrupt)

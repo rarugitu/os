@@ -27,6 +27,8 @@
 #                             ACPI tables, screen modes, PCI and USB devices
 #   USB_DEBUG=1               the kernel prints what USB devices say: descriptors,
 #                             port changes and every report (make parallels USB_DEBUG=1)
+#   IDLE_DEBUG=1              every 2 s the kernel prints how it slept: wake-ups, time
+#                             asleep and awake for each, USB events (PRD 0011)
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -164,6 +166,9 @@ endif
 ifneq ($(USB_DEBUG),)
   CFLAGS += -DUSB_DEBUG
 endif
+ifneq ($(IDLE_DEBUG),)
+  CFLAGS += -DIDLE_DEBUG
+endif
 
 # Linker flags shared by the kernel and the shell.
 LDFLAGS_COMMON := -nostdlib --gc-sections -z max-page-size=4096
@@ -266,13 +271,14 @@ all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 # Compile one C file. -MMD writes a .d file listing the headers it used, so
 # changing a header rebuilds everything that includes it. Kernel and shell
 # use the same flags; only the output directory differs.
-# USB_DEBUG builds into the same folder (so `make parallels USB_DEBUG=1` boots
-# it), so like LOADER_DEBUG below, its value is kept in a file that the
+# USB_DEBUG and IDLE_DEBUG build into the same folder (so `make parallels
+# USB_DEBUG=1` boots it), so like LOADER_DEBUG below, its value is kept in a file that the
 # kernel's files depend on: switching it rebuilds them.
 KERNEL_SETTINGS := $(BUILD)/kernel-side/settings.txt
 ifeq ($(filter clean,$(MAKECMDGOALS)),)
-  $(shell mkdir -p $(BUILD)/kernel-side && echo 'USB_DEBUG=$(USB_DEBUG)' | \
-          cmp -s - $(KERNEL_SETTINGS) || echo 'USB_DEBUG=$(USB_DEBUG)' > $(KERNEL_SETTINGS))
+  KERNEL_SETTING_TEXT := USB_DEBUG=$(USB_DEBUG) IDLE_DEBUG=$(IDLE_DEBUG)
+  $(shell mkdir -p $(BUILD)/kernel-side && echo '$(KERNEL_SETTING_TEXT)' | \
+          cmp -s - $(KERNEL_SETTINGS) || echo '$(KERNEL_SETTING_TEXT)' > $(KERNEL_SETTINGS))
 endif
 
 $(BUILD)/kernel-side/%.o: %.c Makefile $(KERNEL_SETTINGS)

@@ -327,7 +327,21 @@ needed, why, and where it is, so a reader can see the whole chain.
    (the device tree's `cpu-release-addr`). `park_core` itself now uses `wfi` instead of
    `wfe` for the same reason. GCC refuses C pointers into the first 4 KiB, so the slots
    are written with an `str` instruction.
-10. **The idle figure** (IDLE-4): `struct system_info` gained `sleeps` and
+10. **Acknowledging what woke us** (found in Parallels, not in the requirements): the
+    first Parallels run found the GIC (`GIC: v3 at 0x02010000 (from ACPI's MADT)`) but
+    still used 100%, with `info` at 33% idle. `make parallels IDLE_DEBUG=1` (new: every 2 s
+    it prints the wake-ups, time asleep and awake for each, and USB events) showed
+    about 300,000 wake-ups a second, each under 1 µs asleep: `wfi` returned at once. In
+    QEMU the timer's interrupt goes away when the timer is set again. Under Apple's
+    hypervisor, Parallels injects it into its emulated GIC, where it stays pending until
+    the guest acknowledges it. The idle loop never did (interrupts are masked, so no
+    handler runs), so after the first tick (the boot self-test) nothing could make `wfi`
+    sleep again. Now `gic_clear_pending()` acknowledges and finishes (`IAR`, `EOIR`)
+    whatever is waiting, after every `wfi` and after the self-test. Reading `IAR` works
+    with interrupts masked. Also, `gic_init()` now switches off every other interrupt
+    (`ICENABLER`) before enabling the timer's, as GIC-1 asks, in case the firmware left
+    one on (its own timer, say).
+11. **The idle figure** (IDLE-4): `struct system_info` gained `sleeps` and
     `idle_permille`; `info` prints `Idle         : 98.3% of the time since boot`, or
     `never: no interrupt controller, so the CPU polls`.
 
@@ -402,3 +416,6 @@ needed, why, and where it is, so a reader can see the whole chain.
   GICv2 and GICv3, the MADT and boot info version 2, the delivery check, the key queue,
   the `mouse` wait, parking the Pi's other cores), measurements, and where the code
   differs from the requirements. V6 checked.
+- 2026-12-13: Parallels' first run: the timer's interrupt stayed pending, so `wfi` never
+  slept (33% idle). Fixed by acknowledging it after every `wfi` and switching off every
+  other interrupt at start-up; `IDLE_DEBUG=1` added to measure it.

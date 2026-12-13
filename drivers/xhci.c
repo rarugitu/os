@@ -335,6 +335,10 @@ static void handle_event(const struct trb *event)
     }
 }
 
+#ifdef IDLE_DEBUG
+uint32_t xhci_events; /* events handled so far */
+#endif
+
 void xhci_poll(void)
 {
     if (!base) {
@@ -354,6 +358,9 @@ void xhci_poll(void)
         }
         /* Tell the controller how far we've read, so it can reuse the space. */
         write64(runtime + RT_ERDP, (uint64_t)&shared.event_ring[event_next] | ERDP_BUSY);
+#ifdef IDLE_DEBUG
+        xhci_events++; /* kernel/idle.c reports how many */
+#endif
         handle_event(&event);
     }
 }

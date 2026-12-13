@@ -42,6 +42,35 @@
 #define USER_TICK_US   10000 /* how often to look for Ctrl+C while a program runs */
 #define PERMILLE       1000
 
+#ifdef IDLE_DEBUG
+#define REPORT_EVERY_S 2
+extern uint32_t xhci_events; /* drivers/xhci.c */
+
+/* make IDLE_DEBUG=1: every 2 s, how the CPU spent them. Few wake-ups that
+ * each sleep ~1 ms are what we want; short sleeps mean something wakes wfi
+ * early, long awake times mean the work between sleeps is slow. */
+static void report(uint64_t asleep)
+{
+    static uint64_t start, slept, sleeps;
+    static uint32_t events;
+    uint64_t now = read_sysreg(cntpct_el0);
+    uint64_t per_us = read_sysreg(cntfrq_el0) / MICROSECONDS;
+    sleeps++;
+    slept += asleep;
+    if (start == 0) {
+        start = now;
+    } else if (now - start >= REPORT_EVERY_S * read_sysreg(cntfrq_el0)) {
+        uint64_t awake = now - start - slept;
+        kprintf("idle: %lu sleeps in %d s, each %lu us asleep and %lu us awake, %u USB events\n",
+                sleeps, REPORT_EVERY_S, slept / sleeps / per_us, awake / sleeps / per_us,
+                xhci_events - events);
+        start = now;
+        slept = sleeps = 0;
+        events = xhci_events;
+    }
+}
+#endif
+
 static int can_sleep;        /* the GIC works: wfi will wake up again */
 static uint64_t idle_ticks;  /* counter ticks spent asleep, for `info` (IDLE-4) */
 
@@ -70,7 +99,12 @@ void cpu_idle(void)
     uint64_t before = read_sysreg(cntpct_el0);
     timer_wake_in(IDLE_TICK_US);
     __asm__ volatile("wfi"); /* sleep until the timer (or another interrupt) */
-    idle_ticks += read_sysreg(cntpct_el0) - before;
+    gic_clear_pending();     /* "seen it": or wfi won't sleep next time (Parallels) */
+    uint64_t asleep = read_sysreg(cntpct_el0) - before;
+    idle_ticks += asleep;
+#ifdef IDLE_DEBUG
+    report(asleep);
+#endif
     idle_user_tick(); /* ready for the program, when we return to it */
 }
 
