@@ -29,6 +29,7 @@
 #include "drivers/hid.h"
 #include "drivers/screen.h"
 #include "cpu/cpu.h"
+#include "kernel/kernel.h"
 #include "lib/string.h"
 
 /* ---- Keyboard ---------------------------------------------------------- */
@@ -356,6 +357,13 @@ int hid_parse_tablet(const uint8_t *d, int length)
     if (!tablet_x.size || !tablet_y.size) {
         return -1;
     }
+#ifdef USB_DEBUG
+    kprintf("usbdbg: tablet: report ID %d, X at bit %d (%d bits, max %u), Y at bit %d (%d bits, "
+            "max %u), buttons at bits %d %d %d\n",
+            tablet_report_id, tablet_x.offset, tablet_x.size, tablet_x.maximum, tablet_y.offset,
+            tablet_y.size, tablet_y.maximum, tablet_buttons[0].offset, tablet_buttons[1].offset,
+            tablet_buttons[2].offset);
+#endif
     tablet_x.maximum = tablet_x.maximum ? tablet_x.maximum : 1;
     tablet_y.maximum = tablet_y.maximum ? tablet_y.maximum : 1;
     return 0;

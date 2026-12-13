@@ -68,6 +68,7 @@ The loader checks what it can before handing over, and says so on the VM's scree
 | The loader's messages stay, but no Heniek banner appears in the window | The window doesn't show the firmware's framebuffer after the loader hands over (PRD 0009 V7) | Heniek is still running on the serial port. Report your **Hardware > Graphics** setting |
 | Nothing from Heniek at all | The VM didn't boot the ISO | Check that CD/DVD is first in the boot order and that the ISO is attached |
 | `make parallels` says the serial socket didn't appear | The VM isn't running, or its serial port isn't the socket | Start the VM and check step 3 above |
+| The keyboard or the pointer doesn't work, or stops working | Something in Parallels' USB devices we don't handle yet (PRD 0010 V8) | Run `make parallels USB_DEBUG=1`: the kernel then prints what the devices say (descriptors, port changes, every report). Send that output with an issue |
 
 `make parallels LOADER_DEBUG=1` builds a loader that first prints a report of the machine:
 the ACPI tables, the screen modes (GOP), every PCI device, and what's plugged into the USB

@@ -146,6 +146,38 @@ static int parse_configuration(const uint8_t *d, int total, struct interface *fo
     return 0;
 }
 
+#ifdef USB_DEBUG
+/* USB_DEBUG=1 builds (see the Makefile) print what devices tell us, for
+ * finding out how a new machine's devices behave. Off in normal builds. */
+static void dump(const char *what, int port, const uint8_t *bytes, int length)
+{
+    kprintf("usbdbg: port %d %s (%d bytes):", port, what, length);
+    for (int i = 0; i < length; i++) {
+        kprintf("%s%02x", i % 32 ? " " : "\n  ", bytes[i]);
+    }
+    kprintf("\n");
+}
+
+/* Every HID interface's report descriptor: the layout of its reports. */
+static void dump_report_descriptors(int slot, int port, const uint8_t *config, int total)
+{
+    int interface = -1;
+    for (int i = 0; i + 1 < total && config[i] >= 2; i += config[i]) {
+        if (config[i + 1] == DESCRIPTOR_INTERFACE) {
+            interface = config[i + 2];
+        } else if (config[i + 1] == DESCRIPTOR_HID && i + 8 < total) {
+            uint16_t length = (uint16_t)little16(&config[i + 7]);
+            length = length > XHCI_BUFFER_SIZE ? XHCI_BUFFER_SIZE : length;
+            if (xhci_control(slot, TO_HOST_INTERFACE, GET_DESCRIPTOR, DESCRIPTOR_REPORT << 8,
+                             (uint16_t)interface, length) == 0) {
+                kprintf("usbdbg: port %d interface %d is HID\n", port, interface);
+                dump("report descriptor", port, xhci_buffer(slot), length);
+            }
+        }
+    }
+}
+#endif
+
 /* Print why a device couldn't be set up, and return -1. */
 static int failed(int port, const char *what)
 {
@@ -193,6 +225,16 @@ static int set_up_device(int slot, int port, int speed)
         return failed(port, "broken configuration descriptor");
     }
     int configuration = buffer[5];
+#ifdef USB_DEBUG
+    static uint8_t config[XHCI_BUFFER_SIZE];
+    memcpy(config, buffer, (unsigned long)total);
+    kprintf("usbdbg: port %d speed %d device %04x:%04x class %d, endpoint 0 packet %d\n", port,
+            speed, vendor, product, device_class, real_packet);
+    dump("configuration", port, config, total);
+    dump_report_descriptors(slot, port, config, total);
+    kprintf("usbdbg: port %d using interface %d endpoint %d, packet %d, interval %d, burst %d\n",
+            port, found.number, found.endpoint, found.max_packet, found.interval, found.burst);
+#endif
 
     int kind = 0;
     if (found.endpoint && found.subclass == SUBCLASS_BOOT && found.protocol == PROTOCOL_KEYBOARD) {
@@ -329,6 +371,9 @@ void usb_report_received(int slot, int length)
         return;
     }
     devices[slot].failures = 0;
+#ifdef USB_DEBUG
+    dump("report", devices[slot].port, xhci_report(slot), length);
+#endif
     hid_report(devices[slot].kind, xhci_report(slot), length);
     xhci_request_report(slot, devices[slot].report_size);
 }
@@ -355,6 +400,10 @@ void usb_poll(void)
         pending_ports &= ~(1u << port);
         int reconnected = xhci_port_clear_changes(port);
         int connected = xhci_port_connected(port);
+#ifdef USB_DEBUG
+        kprintf("usbdbg: port %d changed: connected %d, reconnected %d\n", port, connected,
+                reconnected);
+#endif
         if (port_in_use[port] && (!connected || reconnected)) {
             console_start_line(); /* the shell may be waiting after its "> " */
             detach(port);
