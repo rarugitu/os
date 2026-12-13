@@ -72,6 +72,45 @@ struct efi_boot_services {
                                  uint32_t *descriptor_version);
     void *unused[21]; /* allocate_pool ... unload_image: 21 services we don't use */
     efi_status (*exit_boot_services)(efi_handle image, uint64_t map_key);
+    void *unused2[10]; /* get_next_monotonic_count ... locate_handle_buffer */
+    /* "Find me any implementation of the protocol with this GUID." */
+    efi_status (*locate_protocol)(const uint8_t *guid, void *registration, void **interface);
+};
+
+/* ---- The Graphics Output Protocol (GOP): the firmware's screen ------------
+ * UEFI describes the screen as a framebuffer (one 32-bit value per pixel)
+ * plus a list of "modes" (resolutions). Reference: UEFI 2.10, section 12.9. */
+
+/* How the 4 bytes of a pixel are laid out. */
+#define EFI_PIXEL_RGBX      0 /* red, green, blue, unused: 8 bits each */
+#define EFI_PIXEL_BGRX      1 /* blue, green, red, unused */
+#define EFI_PIXEL_BIT_MASK  2 /* described by four masks (pixel_masks) */
+#define EFI_PIXEL_BLT_ONLY  3 /* no framebuffer: drawing only through the firmware */
+
+struct efi_gop_mode_info {
+    uint32_t version;
+    uint32_t width;           /* visible pixels per line */
+    uint32_t height;          /* visible lines */
+    uint32_t pixel_format;    /* EFI_PIXEL_... */
+    uint32_t pixel_masks[4];  /* red, green, blue, reserved (EFI_PIXEL_BIT_MASK only) */
+    uint32_t pixels_per_line; /* the framebuffer's stride: can be more than width */
+};
+
+struct efi_gop_mode {
+    uint32_t max_mode;               /* modes are numbered 0 .. max_mode - 1 */
+    uint32_t mode;                   /* the current one */
+    struct efi_gop_mode_info *info;  /* details of the current one */
+    uint64_t info_size;
+    uint64_t framebuffer_base;       /* physical address of pixel (0, 0) */
+    uint64_t framebuffer_size;       /* in bytes */
+};
+
+struct efi_gop {
+    efi_status (*query_mode)(struct efi_gop *self, uint32_t mode, uint64_t *info_size,
+                             struct efi_gop_mode_info **info);
+    efi_status (*set_mode)(struct efi_gop *self, uint32_t mode);
+    void *blt;
+    struct efi_gop_mode *current;
 };
 
 /* An entry of the "configuration table": a GUID naming a table, and where it is. */

@@ -24,6 +24,12 @@ keyboard / mouse          HID "boot protocol": 8-byte key reports, 3-byte mouse 
                   └─ PCIe the bus the controller sits on: config space, a memory window
 ```
 
+**In Parallels too** (D5): the VM's keyboard and mouse reach the guest as USB devices on
+a virtual xHCI controller, so the same USB, hub and HID code runs there. Only the bottom
+layer differs: Parallels' PCIe needs no bring-up (it's standard ECAM, found through the
+ACPI MCFG table, like QEMU's), and its firmware has already given the controller its
+addresses.
+
 Teaching chapters: how PCI devices are found and given addresses, how a modern controller
 works through **rings in shared memory** instead of registers, how USB devices introduce
 themselves (descriptors), and how a key press becomes a character.
@@ -41,26 +47,31 @@ themselves (descriptors), and how a key press becomes a character.
 - CI tests the xHCI, USB, hub and HID code under QEMU `virt` (`qemu-xhci`, `usb-kbd`,
   `usb-mouse`, `usb-hub`), typing through QEMU's monitor. Only the Pi's PCIe bring-up
   needs real hardware.
+- In a Parallels VM, typing in the VM's window reaches the shell, and the Mac's mouse or
+  trackpad moves the pointer in it (PCI-5, USB-7, HID-7).
 - A USB problem never stops the boot: Heniek reports it and carries on.
 
 ## Non-goals
 
-- USB storage, network, audio, or any device class other than boot-protocol keyboards and
-  mice. Report-protocol HID parsing (gaming mice, media keys) is out too.
+- USB storage, network, audio, or any device class other than keyboards and pointing
+  devices. General report-protocol HID parsing (gaming mice, media keys) is out too; only
+  the absolute pointer of HID-7 reads a report descriptor, and only for X, Y and buttons.
 - Interrupts (MSI), and USB 3 SuperSpeed devices other than hubs passing USB 2 through.
 - The USB-C port (it's a different controller, DWC2, used for power).
 - Keyboard layouts other than US ANSI (D2); Unicode characters.
 - Mouse support in user programs beyond the `mouse` command's system call.
-- USB on Parallels. Its VM has a USB controller too, but M6 targets the Pi.
+- Parallels input devices that aren't USB (for example virtio input), unless the probe
+  (V7) shows that's all Parallels offers: then this PRD gets a new section first.
 
-## How the pieces fit on a Pi 4B
+## How the pieces fit on a Pi 4B, in Parallels and in CI
 
-| Layer | On a Pi 4B | Under QEMU `virt` (CI) |
-|-------|------------|------------------------|
-| PCIe host | Broadcom STB PCIe controller at `0xFD50_0000`. It needs a reset and link training, and its config space is reached through an index/data register pair. | Standard ECAM: config space is plain memory, no bring-up needed. |
-| Memory window | CPU `0x6_0000_0000` → PCI `0xF800_0000` (outbound). PCI addresses 0–3 GiB → RAM (inbound, for DMA). | CPU `0x1000_0000–0x3EFE_FFFF`, identity-mapped. |
-| USB controller | VL805 (PCI ID `1106:3483`) on bus 1. On newer boards the GPU loads its firmware when told, through the mailbox (tag `0x0003_0058`). | `qemu-xhci`. |
-| First hub | VIA VL817-style USB 2 hub on the VL805's USB 2 root port: every keyboard and mouse sits behind it. | `-device usb-hub`, optional per test. |
+| Layer | On a Pi 4B | In a Parallels VM | Under QEMU `virt` (CI) |
+|-------|------------|-------------------|------------------------|
+| PCIe host | Broadcom STB PCIe controller at `0xFD50_0000`. It needs a reset and link training, and its config space is reached through an index/data register pair. | Standard ECAM. Its address comes from the ACPI MCFG table, read by the EFI loader and passed in the boot info record (0009 PAR-2). | Standard ECAM: at a fixed address with `make run`, from MCFG when started through UEFI. |
+| Memory window | CPU `0x6_0000_0000` → PCI `0xF800_0000` (outbound). PCI addresses 0–3 GiB → RAM (inbound, for DMA). | The firmware has already assigned the controller's BAR: keep it. | Assigned by us with `make run` (`0x1000_0000–0x3EFE_FFFF`); by edk2 under UEFI (it chose `0x80_0000_4000` in our probe). |
+| USB controller | VL805 (PCI ID `1106:3483`) on bus 1. On newer boards the GPU loads its firmware when told, through the mailbox (tag `0x0003_0058`). | A virtual xHCI controller (Linux reports it at `00:03.0`); the probe will tell its ID (V7). | `qemu-xhci`. |
+| First hub | VIA VL817-style USB 2 hub on the VL805's USB 2 root port: every keyboard and mouse sits behind it. | Probably none: devices directly on the root ports (V8). | `-device usb-hub`, optional per test. |
+| Pointing device | A USB mouse: relative movement, boot protocol. | Probably an absolute "tablet", so the pointer follows the Mac's cursor (V8, HID-7). | `usb-mouse` (relative) and `usb-tablet` (absolute). |
 
 So **hub support is required** on the Pi, not optional. Keyboards and mice are low-speed
 or full-speed devices behind a high-speed hub, so the controller needs that hub's
@@ -108,6 +119,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | PCI-2 | P0 | `board/rpi4-pcie.c` brings up the Pi 4's PCIe host: resets, waits for the link (with a timeout), and sets the outbound and inbound windows. It reaches config space through the index/data registers. A failed link prints `pcie: no link` and skips USB. |
 | PCI-3 | P0 | After the link is up, the Pi tells the GPU firmware to load the VL805's firmware (mailbox tag `0x0003_0058`, with the device's bus/device/function), and waits for it. |
 | PCI-4 | P0 | QEMU `virt` uses ECAM at its fixed address, so the same `pci.c` and `xhci.c` run in CI. |
+| PCI-5 | P0 | Boards started through UEFI (`parallels`, and `qemu-virt` under edk2) take the ECAM address and bus range from the boot info record. A BAR the firmware already assigned is kept as it is; only an unassigned (zero) BAR gets an address from the board's window. The kernel maps the BAR's 2 MiB block as device memory, wherever it is. |
 
 ### xHCI and USB
 
@@ -120,6 +132,8 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | USB-5 | P0 | Hot-plug (D3): devices connected or removed after boot are noticed on the next poll. A removed keyboard or mouse frees its slot. |
 | USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 2 (via hub 1)`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
 
+| USB-7 | P0 | **Taking the controller from the firmware:** UEFI firmware uses the xHCI controller itself (for its own keyboard). Before resetting it, the driver follows the "USB legacy support" capability: it sets "OS owned" and waits (with a timeout) until the firmware clears "BIOS owned" (xHCI 1.2, section 4.22.1). This is needed on every UEFI machine, harmless elsewhere. |
+
 ### Keyboard and mouse
 
 | ID | Priority | Requirement |
@@ -130,6 +144,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | HID-4 | P0 | The pointer is drawn on the screen (0009) and never damages text: the pixels under it are saved and restored. |
 | HID-5 | P0 | `SYSCALL_MOUSE` (6) and the `mouse` command: prints `x=… y=… buttons=L-R` on each change and returns on any key. With no mouse, it prints `no mouse` and returns. |
 | HID-6 | P0 | `kernel/console.c` input: the UART first, then the USB keyboard. Both always work. |
+| HID-7 | P0 | **Absolute pointers (tablets)**, which have no boot protocol: the driver reads the HID report descriptor just far enough to find the X and Y fields (Generic Desktop page, with their logical maximum) and the buttons, and scales X and Y to the screen. Anything else in the descriptor is skipped. The `mouse` command works the same for both kinds. |
 
 ### Testing
 
@@ -140,6 +155,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | TST-20 | P0 | `tests/usb_hub.txt`: the same keyboard behind `usb-hub` nested three deep under QEMU: one hub standing in for the Pi's built-in hub, plus the two levels below it (D4). |
 | TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Heniek prints the attach and detach messages, and typing works on the new keyboard. |
 | TST-21 | P1 | `tests/usb_none.txt`: `qemu-xhci` with no devices, and also no controller at all. The shell works over serial, and the messages say so. |
+| TST-25 | P0 | The UEFI path: `tests/efi_usb.txt` under QEMU `virt` + edk2 + `qemu-xhci` + `usb-kbd` + `usb-tablet`, booted through the EFI loader. Checks the firmware hand-over (USB-7), the ECAM address from the boot info record (PCI-5), typing with `sendkey`, and the absolute pointer (HID-7) with `mouse_move`. |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
 ## Acceptance criteria
@@ -152,8 +168,10 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 - The same works with the keyboard behind an external USB hub, and behind a hub inside another hub (D4).
 - Unplugging and re-plugging the keyboard and the mouse works, in every port and behind
   a hub, with no reboot (USB-5, D3).
-- CI: `tests/usb.txt` and `tests/usb_hub.txt` pass on both toolchains, and every earlier
-  test still passes.
+- In a Parallels VM: with the VM's window focused, typing reaches the shell, and the
+  pointer in the window follows the Mac's mouse or trackpad; `mouse` reports it.
+- CI: `tests/usb.txt`, `tests/usb_hub.txt` and `tests/efi_usb.txt` pass on both
+  toolchains, and every earlier test still passes.
 - `make size`, `make loc` and `make lint` pass within M6's 64 KiB / 5,500 lines (0008 D6).
 
 ## Technical notes
@@ -174,6 +192,14 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 - **T5, QEMU monitor:** tests currently run QEMU with `-monitor none`. USB and screen tests
   use `-monitor unix:<socket>,server,nowait`. The runner opens it only when a case file
   has `!` or `?` steps.
+
+- **T6, Parallels and Linux:** some Linux versions need `xhci_hcd.quirks=0x40` in
+  Parallels ARM VMs to keep the keyboard working. In Linux that quirk means "broken MSI
+  interrupts". Heniek polls and never uses MSI, so it isn't affected, but it's a hint that
+  Parallels' xHCI has rough edges: the hand-over (USB-7) and every wait need timeouts.
+- **T7, size for Parallels:** the loader grows by the MCFG lookup (about 20 lines; the GOP
+  part is 0009's). The kernel grows by PCI-5 (about 30 lines), USB-7 (about 25) and HID-7
+  (about 120). That still fits 5,500 lines.
 
 ## Alternatives considered
 
@@ -196,6 +222,7 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | D2 | Keyboard layout | **US (ANSI) only.** It also covers every ASCII character of the Polish programmer's layout. | 2026-12-13 |
 | D3 | Hot-plug | **Required (P0):** plugging and unplugging keyboards, mice and hubs after boot must work on the real Pi (USB-5, TST-23). | 2026-12-13 |
 | D4 | Hub depth | **Two levels below the Pi's built-in USB 2 hub**: a keyboard with its own hub, plugged into an external hub. Deeper trees print `usb: hub too deep` and are skipped. | 2026-12-13 |
+| D5 | Parallels | **Keyboard and mouse also work in a Parallels VM**, in M6, at the owner's request: the same USB stack, with ECAM from ACPI MCFG (PCI-5), the firmware hand-over (USB-7) and absolute pointers (HID-7). | 2026-12-13 |
 
 ## Open questions
 
@@ -217,6 +244,14 @@ None. Q1–Q3 became D2–D4.
   exercise the transaction-translator path. Note that in the tests' README.
 - [ ] V6: How fast polling must be for no lost keys, and whether a busy shell command (a
   long `help`) can miss a key. (The event ring should queue them.)
+- [ ] V7: In Parallels, run `make parallels LOADER_DEBUG=1` and record the probe's PCI
+  list: the xHCI controller's ID and BAR, its ports, and what's plugged in at which speed.
+  If there's no xHCI, or the keyboard isn't on it, stop and rethink before writing code.
+  (Under QEMU + edk2 the probe sees `qemu-xhci` at `00:01.0` with a keyboard and a tablet on
+  ports 5 and 6, both high speed, as of 2026-12-13.)
+- [ ] V8: In Parallels: is the pointing device an absolute tablet or a relative mouse, and
+  does it support the boot protocol? Are there hubs? (Needs the USB driver's own
+  enumeration messages, USB-6.)
 
 ## References
 
@@ -226,6 +261,9 @@ None. Q1–Q3 became D2–D4.
   translators).
 - USB HID 1.11: Appendix B (boot protocol keyboard and mouse), and HID Usage Tables §10
   (keyboard usage IDs).
+- PCI Firmware Specification 3.3, section 4.1.2: the ACPI MCFG table.
+- Parallels forum, "Keyboard and mouse randomly not working at boot Linux ARM64": the
+  xHCI at `00:03.0` and the `xhci_hcd.quirks=0x40` workaround (T6).
 - PCI Express Base Specification: configuration space, BARs, ECAM. QEMU `virt` machine
   memory map (`hw/arm/virt.c`).
 - Broadcom BCM2711 ARM Peripherals: PCIe, mailbox. Raspberry Pi firmware wiki: the
@@ -237,3 +275,5 @@ None. Q1–Q3 became D2–D4.
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5, D7).
 - 2026-12-13: Q&A: decided D2–D4 (US layout, hot-plug required, two hub levels).
+- 2026-12-13: Added Parallels (D5): ECAM from MCFG, keeping firmware BARs (PCI-5), the
+  firmware hand-over (USB-7), absolute pointers (HID-7), and the UEFI-path test (TST-25).

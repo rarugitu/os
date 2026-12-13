@@ -217,6 +217,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 | D5 | Console on the Pi | **An HDMI screen is required, and serial stays too.** Input comes from a **USB keyboard**, and a **USB mouse** moves a pointer. Both are in this milestone, split into PRDs 0009 (HDMI console) and 0010 (USB keyboard and mouse). | 2026-12-13 |
 | D6 | M6 budgets | **Kernel image ≤ 64 KiB, EFI loader ≤ 4 KiB, ≤ 5,500 code lines**, for all of M6 (0008–0010). The first answer was 32 KiB / 3,000 lines, given for HDMI only; it was raised once USB input joined the scope. | 2026-12-13 |
 | D7 | Milestone name and PRD split | **"M6: Stick, Screen and USB"**: one milestone, three PRDs (0008 stick image, 0009 HDMI console, 0010 USB keyboard and mouse), implemented and merged in that order. | 2026-12-13 |
+| D8 | Parallels in M6, and the loader's budget | **The screen (0009 D5) and the keyboard and mouse (0010 D5) also come to Parallels in M6.** The EFI loader's budget rises from 4 KiB to **6 KiB**, for the GOP query, the MCFG lookup and the boot info record. Kernel and line budgets stay as in D6. | 2026-12-13 |
 
 ## Open questions
 
@@ -255,3 +256,4 @@ None. The draft's Q1–Q6 became D2–D7.
 - 2026-12-13: Initial draft.
 - 2026-12-13: Q&A: decided D2–D7. Screen and USB input moved to 0009 and 0010.
 - 2026-12-13: Implemented (image, `make usb`, CI checks); see the implementation notes.
+- 2026-12-13: D8: the screen and USB input also come to Parallels in M6; loader budget 6 KiB.

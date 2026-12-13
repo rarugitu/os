@@ -91,7 +91,7 @@ These are deliberately excluded to keep the OS tiny. Each could get its own futu
 | **M3: Isolation** | MMU on, kernel/user split, the shell moves to EL0, system calls | 0005, 0003 | Every `fault` test kills and restarts the shell while the kernel keeps running. |
 | **M4: Metal** | Raspberry Pi board layer, SD-card image | 0004 | Shell prompt (in user mode) on a real Pi over a USB-serial adapter. |
 | **M5: Parallels** | EFI loader, Parallels board layer, one-command runs on a Mac | 0007 | After a one-time VM setup, `make parallels` reaches the prompt in a Parallels Standard VM; CI boots the EFI loader under QEMU + edk2. |
-| **M6: Stick, Screen and USB** | A ready-to-write disk image and a safe writer on macOS; an HDMI text console; PCIe, xHCI, USB hubs, and a keyboard and mouse | 0008, 0009, 0010 | A Pi 4B boots from a USB stick and runs the shell on an HDMI screen with a USB keyboard and mouse, with no serial adapter. CI checks the image, reads the screen under QEMU `raspi4b`, and types through `qemu-xhci` under QEMU `virt`. |
+| **M6: Stick, Screen and USB** | A ready-to-write disk image and a safe writer on macOS; a text console on the Pi's HDMI screen and in the Parallels window; PCIe, xHCI, USB hubs, and a keyboard and mouse on both | 0008, 0009, 0010 | A Pi 4B boots from a USB stick and runs the shell on an HDMI screen with a USB keyboard and mouse, with no serial adapter; a Parallels VM does the same in its window. CI checks the image, reads the screen under QEMU `raspi4b`, and types through `qemu-xhci` under QEMU `virt`. |
 
 Likely next PRDs (not yet written): timer and GIC interrupts (so a looping user
 program can be stopped), a simple page allocator, multiple user programs with
@@ -115,7 +115,7 @@ free (0006).
 | M3 | ≤ 24 KiB | ≤ 2,000 |
 | M4 | ≤ 24 KiB | ≤ 2,000 |
 | M5 | ≤ 24 KiB, plus ≤ 4 KiB for the EFI loader (0007 D4) | ≤ 2,400 |
-| M6 | ≤ 64 KiB, plus ≤ 4 KiB for the EFI loader (0008 D6) | ≤ 5,500 |
+| M6 | ≤ 64 KiB, plus ≤ 6 KiB for the EFI loader (0008 D6, D8) | ≤ 5,500 |
 
 ## Security model
 
@@ -164,5 +164,6 @@ None at the moment.
 - 2026-12-13: Added M5 Parallels (0007) and its budgets.
 - 2026-12-13: Added M6 "Stick, Screen and USB" (0008–0010) and its budgets.
 - 2026-12-13: Renamed the project from Grazie to Heniek (D1).
+- 2026-12-13: M6 also brings the screen and USB input to Parallels; the EFI loader's budget is 6 KiB (0008 D8).
 - 2026-12-13: Decided D1–D4 (the name is Heniek, MIT license, Pi 4B, budget counts the whole image).
 - 2026-12-13: Heniek is explicitly educational. Added learners as the primary users, goal G7 and PRD 0006. The line budget now counts code lines only.

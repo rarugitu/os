@@ -15,6 +15,8 @@ so the kernel starts exactly as on every other board (PRD 0007).
 | `handoff.S` | Turning the MMU and caches off safely, then jumping to the kernel. |
 | `kernel_image.S` | Embeds `kernel.bin` with `.incbin`, like `kernel/user_image.S` embeds the shell. |
 | `efi.h` | The few UEFI structures the loader uses, defined by hand. |
+| `loader.h` | The helpers `loader.c` shares with `probe.c` (printing, reading ACPI tables). |
+| `probe.c` | Debug builds only (`LOADER_DEBUG=1`): a report of the ACPI tables, screen modes, PCI devices and USB ports. |
 
 How it's built: `make efi` makes `build/<board>/BOOTAA64.EFI`, then
 `tools/make_boot_image.py` puts it on a FAT image and a bootable ISO
