@@ -15,7 +15,7 @@ interface in `board.h`, so no other file needs `#ifdef`s for a particular board.
 | `parallels.c` | Starts the UART. The VM is started through UEFI: see `efi/`. |
 | `rpi4.h` | Addresses and clock speeds of the Raspberry Pi 4B. |
 | `rpi4.c` | Connects the UART to GPIO 14/15; reboots and halts with the watchdog. |
-| `rpi4-config.txt` | The firmware's `config.txt`, copied onto the SD card by `make sdcard`. |
+| `rpi4-config.txt` | The firmware's `config.txt`, put into the disk image by `make image` (and the folder by `make sdcard`). |
 | `rpi4-firmware.sha256` | Which Pi firmware release to download, and the hash of every file. |
 
 The Makefile picks the board with `make BOARD=<name>` (default `qemu-virt`).
@@ -24,10 +24,12 @@ The Makefile also holds the two numbers per board that the linker needs:
 
 ## Running on a real Raspberry Pi 4
 
-You need a **3.3 V** USB-to-serial adapter (never 5 V) and a microSD card.
+You need a **3.3 V** USB-to-serial adapter (never 5 V), and a USB stick or a microSD card.
 
-1. `make sdcard BOARD=rpi4`, then copy everything in `build/rpi4/boot/`
-   onto a FAT32-formatted card.
+1. `make image BOARD=rpi4`, then write `build/rpi4/grazie.img` to the stick or card with
+   balenaEtcher, Raspberry Pi Imager, or `make usb DISK=/dev/diskN`. See
+   [`docs/usb.md`](../docs/usb.md), which also covers the one-time USB-boot setup.
+   (`make sdcard BOARD=rpi4` still makes a folder to copy onto a FAT32 card by hand.)
 2. Wire the adapter to the 40-pin header: GND to pin 6, the adapter's TX
    to pin 10 (GPIO 15, the Pi's RX), and its RX to pin 8 (GPIO 14, the Pi's TX).
 3. Open a terminal on the adapter at 115200 baud, e.g.

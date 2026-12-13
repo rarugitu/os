@@ -365,3 +365,55 @@ on the VM's screen instead of booting a kernel that would print nothing.
 
 **What you've seen in M5:** UEFI firmware, PE/COFF files, boot services and
 ExitBootServices, ACPI tables, and cache maintenance when switching the MMU off.
+
+---
+
+## Chapter 6 (M6, part 1): what's on a boot disk
+
+`make image BOARD=rpi4` builds `grazie.img`, a whole USB stick in one file. Writing it
+to a stick copies it byte for byte, so the stick ends up exactly like the file. What's in
+those 64 MiB? Open [`tools/make_disk_image.py`](../tools/make_disk_image.py) alongside.
+
+```
+byte 0         MBR: "the disk has one partition, from sector 2048, type FAT32, bootable"
+1 MiB          FAT32 boot sector: "512-byte sectors, 2 FATs of 1000 sectors, root in cluster 2"
+               FSInfo, backup boot sector
+               FAT #1, FAT #2: one 4-byte entry per cluster, "the next cluster of this file"
+               clusters: the root directory, overlays/, then each file's bytes
+64 MiB         (end)
+```
+
+### 1. The partition table
+
+The first sector of a disk is the **Master Boot Record**. On a PC it once held boot
+code. We only need its partition table: four 16-byte slots, saying where each partition
+starts, how long it is, and its type (`0x0C`: FAT32). Every OS reads it, and so does the
+Pi's bootloader.
+
+### 2. FAT: a file system you can write by hand
+
+FAT cuts the partition into **clusters** (here, one 512-byte sector each) and keeps a
+table, the **File Allocation Table**, with one number per cluster: "this file continues in
+cluster N", or "this is the end". A **directory** is just a file made of 32-byte entries:
+name, attributes, size, and first cluster. To read `kernel8.img`, the firmware finds its
+entry in the root directory, then follows the chain through the table.
+
+Names longer than 8.3 (`bcm2711-rpi-4-b.dtb`) are stored in extra "long name" entries
+just before the classic one, with a checksum tying them together. That's how Windows 95
+added long names without breaking older systems.
+
+### 3. Who finds whom
+
+```
+boot ROM (in the chip)       → reads the bootloader from the EEPROM on the board
+EEPROM bootloader            → reads the MBR, finds the FAT partition, loads start4.elf
+GPU firmware (start4.elf)    → reads config.txt, loads kernel8.img to 0x80000
+cpu/boot.S                   → Grazie, as in chapter 4
+```
+
+Each stage knows only how to find the next one. That chain is what "booting" means on
+every computer, from a Pi to a PC with UEFI (chapter 5).
+
+**Try it:** `make image-check BOARD=rpi4` checks the image with Linux's own tools
+(`sfdisk`, `fsck.vfat`, `mtools`), then boots the kernel copied back out of it.
+To write a stick, see [`docs/usb.md`](usb.md).

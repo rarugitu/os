@@ -8,7 +8,9 @@
 #   make size       check the image against the size budget (PRD 0000)
 #   make loc        count lines of code against the line budget
 #   make lint       check the educational conventions (PRD 0006)
-#   make sdcard BOARD=rpi4   a bootable SD-card folder for a Raspberry Pi 4
+#   make image BOARD=rpi4    a disk image for a Pi 4's USB stick or SD card (docs/usb.md)
+#   make usb DISK=/dev/disk4 write that image to a USB stick, with safety checks
+#   make sdcard BOARD=rpi4   the same boot files as a folder, to copy by hand
 #   make parallels  boot Grazie in a Parallels Desktop VM (docs/parallels.md)
 #   make clean      delete everything that was built
 #
@@ -30,7 +32,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M5
+MILESTONE := M6
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -48,9 +50,12 @@ else ifeq ($(MILESTONE),M2)
 else ifneq ($(filter M3 M4,$(MILESTONE)),)
   SIZE_BUDGET := 24576
   LINE_BUDGET := 2000
-else
+else ifeq ($(MILESTONE),M5)
   SIZE_BUDGET := 24576
   LINE_BUDGET := 2400
+else
+  SIZE_BUDGET := 65536
+  LINE_BUDGET := 5500
 endif
 # The EFI loader (PRD 0007), not counting the kernel it carries.
 LOADER_BUDGET := 4096
@@ -222,7 +227,7 @@ EFI_OBJS    := $(patsubst %,$(BUILD)/efi-side/%.o,$(basename $(EFI_SRCS)))
 # Build rules
 # ---------------------------------------------------------------------------
 
-.PHONY: all run gdb test size loc lint clean sdcard efi parallels parallels-setup
+.PHONY: all run gdb test size loc lint clean sdcard boot-files image image-check usb efi parallels parallels-setup
 
 all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 
@@ -363,6 +368,8 @@ test: all
 		--vm $(PARALLELS_VM) --socket $(PARALLELS_SOCKET)" tests/boot.txt tests/isolation.txt
 else
 test: all
+	@# Host-side unit tests (Python): the checks that keep `make usb` safe.
+	python3 -m unittest discover -s tests -p 'test_*.py'
 	$(MAKE) --no-print-directory KERNEL_TEST=brk all
 	$(MAKE) --no-print-directory KERNEL_TEST=abort all
 	$(MAKE) --no-print-directory KERNEL_TEST=stack all
@@ -395,19 +402,68 @@ endif
 # A bootable SD card for the Raspberry Pi 4 (PRD 0004 RPI-5)
 # ---------------------------------------------------------------------------
 
-# Copy everything in build/rpi4/boot/ onto a FAT32-formatted SD card.
+# The Pi's boot files, gathered in build/rpi4/boot/: the GPU firmware (fetched
+# once, checked against board/rpi4-firmware.sha256), config.txt and the kernel.
 SDCARD_DIR := $(BUILD)/boot
 
-sdcard: all
+boot-files: all
 ifneq ($(BOARD),rpi4)
-	$(error make sdcard is for the Raspberry Pi: run make sdcard BOARD=rpi4)
+	$(error the Pi's boot files are for the Raspberry Pi: add BOARD=rpi4)
 endif
 	@mkdir -p $(SDCARD_DIR)
 	python3 tools/fetch_firmware.py --hashes board/rpi4-firmware.sha256 \
 		--cache build/firmware-cache --out $(SDCARD_DIR)
 	cp board/rpi4-config.txt $(SDCARD_DIR)/config.txt
 	cp $(BIN) $(SDCARD_DIR)/kernel8.img
+
+# Copy everything in build/rpi4/boot/ onto a FAT32-formatted SD card.
+sdcard: boot-files
 	@echo "Done: copy everything in $(SDCARD_DIR)/ onto a FAT32 SD card."
+
+# ---------------------------------------------------------------------------
+# A disk image for a USB stick or SD card (PRD 0008)
+# ---------------------------------------------------------------------------
+
+DISK_IMAGE := $(BUILD)/grazie.img
+
+# The boot files as one ready-to-write disk: MBR + FAT32. Write it with
+# balenaEtcher, Raspberry Pi Imager, or `make usb` (docs/usb.md).
+image: boot-files
+	python3 tools/make_disk_image.py --from $(SDCARD_DIR) --out $(DISK_IMAGE) --zip
+
+# Check the image with independent tools, not our own code (TST-11), then
+# boot the kernel taken back out of it (TST-12). Needs sfdisk, fsck.vfat and
+# mtools (Debian/Ubuntu: fdisk dosfstools mtools).
+IMAGE_CHECK_DIR := $(BUILD)/image-check
+
+image-check: image
+	@mkdir -p $(IMAGE_CHECK_DIR)
+	@# One bootable FAT32 (type c) partition, from 1 MiB to the end of 64 MiB.
+	sfdisk --dump $(DISK_IMAGE) | grep -E 'start= *2048, size= *129024, type=c, bootable'
+	@# The file system is consistent (-n: only look, never repair).
+	dd if=$(DISK_IMAGE) of=$(IMAGE_CHECK_DIR)/partition.img bs=1M skip=1 status=none
+	fsck.vfat -n $(IMAGE_CHECK_DIR)/partition.img
+	@# Every boot file is there, with the same bytes as the folder it came from.
+	cd $(SDCARD_DIR) && find . -type f | sort | while read -r file; do \
+		mcopy -n -i $(abspath $(DISK_IMAGE))@@1M "::$${file#.}" $(abspath $(IMAGE_CHECK_DIR))/copy \
+			&& cmp "$$file" $(abspath $(IMAGE_CHECK_DIR))/copy || exit 1; \
+	done
+	@# Building again gives the same bytes (IMG-5).
+	python3 tools/make_disk_image.py --from $(SDCARD_DIR) --out $(IMAGE_CHECK_DIR)/grazie.img
+	cmp $(DISK_IMAGE) $(IMAGE_CHECK_DIR)/grazie.img
+	@# The kernel from the image boots and passes the Pi tests.
+	mcopy -n -i $(DISK_IMAGE)@@1M ::/kernel8.img $(IMAGE_CHECK_DIR)/kernel8.img
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(IMAGE_CHECK_DIR)/kernel8.img" $(MAIN_CASES)
+	@echo "image-check: OK"
+
+# Write the image to a USB stick. Without DISK=..., lists the external disks.
+# Works from any BOARD setting: the stick is always for the Pi (0008 D2).
+RPI4_BUILD := build/rpi4$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
+
+usb:
+	$(MAKE) --no-print-directory BOARD=rpi4 image
+	python3 tools/write_image.py --image $(RPI4_BUILD)/grazie.img \
+		$(if $(DISK),--disk $(DISK)) $(if $(FORCE),--force)
 
 # ---------------------------------------------------------------------------
 # Parallels Desktop (PRD 0007): `make parallels` from any board setting

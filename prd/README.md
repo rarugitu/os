@@ -15,6 +15,9 @@ system written from scratch in C and a little AArch64 assembly.
 | 0005 | [Kernel/user isolation](0005-user-mode-isolation.md) | Implemented | M3  |
 | 0004 | [Raspberry Pi port](0004-raspberry-pi.md)          | Implemented (hardware check pending) | M4 |
 | 0007 | [Running under Parallels Desktop](0007-parallels.md) | Implemented (Parallels check pending) | M5 |
+| 0008 | [Booting from a USB stick](0008-usb-stick.md) | Implemented (real Pi check pending) | M6 |
+| 0009 | [A console on the HDMI screen](0009-hdmi-console.md) | Draft | M6 |
+| 0010 | [USB keyboard and mouse](0010-usb-input.md) | Draft | M6 |
 
 The table is ordered by milestone. IDs follow the order in which PRDs were written.
 
