@@ -314,7 +314,13 @@ What was built, and where it differs from the text above. Part B, the Pi's PCIe 
   external abort. `probe_read32()` (`cpu/vectors.S`) is a read whose fault is caught: the
   exception path recognises the probe's instruction and resumes at its "nothing there" exit.
   Used once, at boot, before any user program (it borrows `SP_EL0`).
-- **Not yet checked on hardware:** V1–V4. The board README lists what a good boot prints.
+- **First run on a real Pi** (2026-12-13): the link came up and the VL805 reported a
+  firmware version, so steps 1–5 work. Then the xHCI asked for 31 scratchpad pages, more
+  than the 16 Heniek had room for (QEMU and Parallels ask for few): `MAX_SCRATCHPADS` is
+  64 now, and the linker checks that the kernel, `.dma` pages included, ends below user
+  memory.
+- **Not yet checked on hardware:** the rest of V1–V4 (devices behind the Pi's hub). The
+  board README lists what a good boot prints.
 
 ## Alternatives considered
 

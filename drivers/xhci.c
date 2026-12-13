@@ -137,7 +137,7 @@
 
 #define RING_TRBS       16 /* TRBs per command or transfer ring (the last is the link) */
 #define EVENT_TRBS      64
-#define MAX_SCRATCHPADS 16 /* pages the controller may ask for, for its own use */
+#define MAX_SCRATCHPADS 64 /* pages the controller may ask for, for its own use (the Pi's VL805: 31) */
 #define PAGE            4096
 #define MAX_CONTEXTS    33 /* input control + slot + 31 endpoints */
 #define BIG_CONTEXT     64 /* bytes per context, the larger of the two sizes */
