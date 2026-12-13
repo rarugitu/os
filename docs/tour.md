@@ -530,6 +530,15 @@ When something is plugged in, the controller reports a **port** change. Then
 Descriptors come from the device, so nothing in them is trusted: every length is checked
 against the buffer (`make test` runs a kernel that breaks one on purpose).
 
+A **hub** (class 9) is a device with ports of its own. We switch its ports on, and its
+interrupt endpoint reports a bitmap of the ports where something changed. For each one we
+ask the hub about that port, reset it *through the hub*, and enumerate what's there like
+any other device. The controller finds a device behind hubs by its **route string**: the
+hub port at each step down, 4 bits each. Heniek writes it the way Linux does:
+`usb: keyboard on port 5.1.3` is on port 3 of the hub on port 1 of the hub on the
+controller's port 5. On the Pi every USB-A socket is behind a hub, so this matters
+there (`tests/usb_hub.txt` nests QEMU's hubs three deep).
+
 ### 4. HID: from reports to characters
 
 A boot keyboard's report is 8 bytes: which modifier keys are down, then up to six keys

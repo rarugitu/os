@@ -11,7 +11,7 @@ A driver is the code that knows how to operate one kind of device.
 | `mailbox.c` / `.h` | Sends property messages to the Raspberry Pi's GPU firmware, with the cache care that needs. Only built for `BOARD=rpi4`. |
 | `pci.c` / `.h` | Finds a device on PCI Express by its class (here: the USB controller), and switches on its registers (PRD 0010). |
 | `xhci.c` / `.h` | The USB 3 controller: its registers, and the rings of commands, transfers and events it shares with us in memory. |
-| `usb.c` / `.h` | USB devices: notices them come and go, asks who they are (descriptors), and sets up keyboards and mice. Read after `xhci.c`. |
+| `usb.c` / `.h` | USB devices: notices them come and go, asks who they are (descriptors), and sets up keyboards, mice and the hubs between them. Read after `xhci.c`. |
 | `hid.c` / `.h` | Keyboards, mice and tablets: turns their reports into typed characters and a pointer position (a hand on the screen). |
 
 Drivers take their addresses from the board (`board/<name>.h`), so the same

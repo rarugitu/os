@@ -33,6 +33,7 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
 | `usb_hotplug.txt` | normal, `qemu-xhci`; the test plugs devices in and out | keyboards and mice arriving and leaving while the shell runs (M6) |
 | `usb_baddesc.txt` | `KERNEL_TEST=baddesc`, with `usb-kbd` | a device with a broken descriptor is turned away safely (M6) |
 | `hidparse.txt` | `KERNEL_TEST=hidparse` (with `tests/hidparse.c`) | the report descriptor parser, on Parallels' recorded descriptors: absolute and relative pointers (M6) |
+| `usb_hub.txt` | normal, `qemu-xhci` with hubs three deep, a keyboard at the bottom and a mouse; the test also plugs devices and hubs in and out | hubs: enumerating behind them, typing through them, hot-plug behind a hub, a hub pulled out with a keyboard on it, a fourth hub refused (M6). QEMU's hubs are full speed, so high-speed hubs' transaction translators are only tested on a real Pi. |
 | `usb_lostreport.txt` | `KERNEL_TEST=lostreport`, with `usb-mouse` | a failed report is reported, and the mouse keeps working (M6) |
 | `efi_usb_reboot.txt` | like `efi_usb.txt`, but `reboot` restarts the machine | USB still works after a reboot (M6) |
 | `efi_usb.txt` | inside the EFI loader, with ramfb, `qemu-xhci`, a keyboard, a tablet and a USB stick | USB through UEFI, as in Parallels: the absolute pointer, a SuperSpeed device (M6) |
