@@ -1,0 +1,12 @@
+# crash_stack.txt — a kernel stack overflow hits the guard page and is reported (PRD 0005 MMU-7)
+#
+# The KERNEL_TEST=stack kernel recurses forever. Without the guard page, the
+# stack would silently grow down over the kernel's variables. With it, the
+# first write below the stack faults, and the panic handler (running on its
+# own separate stack) can still print a report.
+< ^Grazie
+< KERNEL_TEST: recursing until the stack overflows
+< KERNEL PANIC: unexpected exception
+< EC=0x25 \(data abort, same EL\)
+< that's the stack guard page: the kernel stack overflowed
+< ^System halted\.$

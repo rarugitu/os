@@ -1,0 +1,23 @@
+# syscalls.txt — the kernel rejects bad system-call arguments (TST-9, PRD 0005 CHK-1..3, SYS-7)
+#
+# Runs on a kernel built with `make TEST_SYSCALLS=1`, which adds the hidden
+# `sctest` command (user/commands.c). It makes system calls with good, bad
+# and unknown arguments; the kernel must answer with an error code
+# (-1 = ERROR_FAULT, -2 = ERROR_INVALID, -3 = ERROR_NOSYS) and keep running.
+
+< ^Type 'help' for commands\.$
+> sctest
+< ^ok$
+< ^sctest: write\(valid\) = 3$
+< ^sctest: write\(kernel address\) = -1$
+< ^sctest: write\(past end of user memory\) = -1$
+< ^sctest: write\(wrapping length\) = -1$
+< ^sctest: read\(kernel address\) = -1$
+< ^sctest: sysinfo\(kernel address\) = -1$
+< ^sctest: sysinfo\(device address\) = -1$
+< ^sctest: power\(7\) = -2$
+< ^sctest: syscall 99 = -3$
+> echo still-alive
+< ^still-alive$
+> poweroff
+= 0

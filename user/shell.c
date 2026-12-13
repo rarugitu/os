@@ -11,9 +11,8 @@
  * characters on Backspace, and ignore keys it doesn't understand. That's
  * the "line editor" (PRD 0002, SH-1 .. SH-7).
  *
- * The shell only talks to the kernel through user/syscalls.h. In M2 it's
- * linked into the kernel; in M3 the very same file becomes a separate,
- * unprivileged user program.
+ * The shell runs as an unprivileged user program at EL0 (since M3) and
+ * talks to the kernel only through the system calls in user/syscalls.h.
  *
  * Read next: user/commands.c, the commands themselves.
  */

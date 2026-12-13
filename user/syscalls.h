@@ -1,14 +1,15 @@
 /*
  * syscalls.h — how the shell asks the kernel to do things
  *
- * The shell never touches hardware directly. To print a character, read a
- * key, check the time or switch the machine off, it calls one of these
- * functions. That narrow interface is what lets the shell move from inside
- * the kernel (M2) to an isolated user-mode program (M3) without changing:
+ * The shell runs at EL0 and can't touch hardware or kernel memory. To print
+ * a character, read a key, check the time or switch the machine off, it
+ * calls one of these functions. Each is a tiny assembly stub
+ * (user/syscalls.S) that executes `svc`, the "supervisor call"
+ * instruction, to ask the kernel (kernel/syscall.c).
  *
- *   M2: these are ordinary C functions inside the kernel (kernel/syscall.c).
- *   M3: these are tiny assembly stubs (user/syscalls.S) that execute `svc`,
- *       the "supervisor call" instruction, to enter the kernel.
+ * (In M2, when the shell still lived inside the kernel, these were plain C
+ * functions. The shell's code didn't have to change when they became real
+ * system calls: that's the point of a narrow interface.)
  */
 #ifndef USER_SYSCALLS_H
 #define USER_SYSCALLS_H
@@ -31,5 +32,11 @@ long sys_info(struct system_info *info);
 
 /* POWER_OFF or POWER_REBOOT. Only returns if it failed. */
 long sys_power(int operation);
+
+/* End the program. The kernel reports the code and starts the shell again. */
+__attribute__((noreturn)) void sys_exit(int code);
+
+/* Make any system call by number, valid or not. For testing the kernel's checks. */
+long sys_call(long number, uint64_t arg0, uint64_t arg1);
 
 #endif /* USER_SYSCALLS_H */

@@ -14,7 +14,8 @@
 #   BOARD=qemu-virt|rpi4      which machine to build for
 #   TOOLCHAIN=llvm|gnu        clang + ld.lld (default) or GCC + GNU ld
 #   CROSS=aarch64-linux-gnu-  prefix of the GNU tools (TOOLCHAIN=gnu only)
-#   KERNEL_TEST=brk|abort     build a test kernel that crashes on purpose
+#   KERNEL_TEST=brk|abort|stack  build a test kernel that crashes on purpose
+#   TEST_SYSCALLS=1           add the hidden `sctest` command to the shell
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -26,7 +27,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M2
+MILESTONE := M3
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -72,8 +73,11 @@ endif
 # Board settings: load address, extra source files, how QEMU emulates it
 # ---------------------------------------------------------------------------
 
+# KERNEL_BASE: where the kernel is loaded. USER_BASE: the 2 MiB block the
+# shell runs in (M3). Both must agree with board/<name>.h's memory map.
 ifeq ($(BOARD),qemu-virt)
   KERNEL_BASE  := 0x40080000
+  USER_BASE    := 0x40200000
   BOARD_SRCS   :=
   QEMU_MACHINE := -M virt -cpu cortex-a72 -smp 1 -m 128M
   QEMU_IMAGE    = $(ELF)
@@ -108,40 +112,69 @@ ifneq ($(KERNEL_TEST),)
   # KERNEL_TEST=brk becomes the C macro KERNEL_TEST_BRK (see kernel/main.c).
   CFLAGS += -DKERNEL_TEST_$(shell echo $(KERNEL_TEST) | tr a-z A-Z)
 endif
+ifneq ($(TEST_SYSCALLS),)
+  CFLAGS += -DTEST_SYSCALLS
+endif
 
-LDFLAGS := -nostdlib --gc-sections -z max-page-size=4096 -T linker.ld \
-           --defsym=KERNEL_BASE=$(KERNEL_BASE)
+# Linker flags shared by the kernel and the shell.
+LDFLAGS_COMMON := -nostdlib --gc-sections -z max-page-size=4096
+ifeq ($(TOOLCHAIN),gnu)
+  # The shell's single memory block is readable, writable and executable on
+  # purpose (PRD 0005); tell GNU ld not to warn about it.
+  LDFLAGS_USER_EXTRA := --no-warn-rwx-segments
+endif
+KERNEL_LDFLAGS := $(LDFLAGS_COMMON) -T linker.ld \
+                  --defsym=KERNEL_BASE=$(KERNEL_BASE) --defsym=USER_BASE=$(USER_BASE)
+USER_LDFLAGS   := $(LDFLAGS_COMMON) -T user/user.ld --defsym=USER_BASE=$(USER_BASE) \
+                  $(LDFLAGS_USER_EXTRA)
 
 # ---------------------------------------------------------------------------
 # Source files, listed by hand so you can see the whole kernel at a glance
 # ---------------------------------------------------------------------------
 
+# The kernel (runs at EL1).
 KERNEL_SRCS := \
 	cpu/boot.S \
 	cpu/vectors.S \
 	cpu/exceptions.c \
+	cpu/mmu.c \
+	cpu/usermode.S \
 	board/$(BOARD).c \
 	drivers/uart.c \
 	kernel/main.c \
 	kernel/console.c \
 	kernel/panic.c \
 	kernel/syscall.c \
+	kernel/uaccess.c \
+	kernel/user_loader.c \
+	kernel/user_image.S \
 	lib/printf.c \
 	lib/string.c \
+	$(BOARD_SRCS)
+
+# The shell: a separate program (runs at EL0). lib/ is compiled for both.
+USER_SRCS := \
+	user/start.S \
+	user/syscalls.S \
 	user/shell.c \
 	user/commands.c \
 	user/print.c \
-	$(BOARD_SRCS)
+	lib/printf.c \
+	lib/string.c
 
 # Each board, toolchain and test variant gets its own build directory, so
 # they never mix: build/qemu-virt, build/qemu-virt-gnu, build/qemu-virt-test-brk, ...
 BASE_BUILD := build/$(BOARD)$(if $(filter gnu,$(TOOLCHAIN)),-gnu)
-BUILD      := $(BASE_BUILD)$(if $(KERNEL_TEST),-test-$(KERNEL_TEST))
-ELF   := $(BUILD)/kernel.elf
-BIN   := $(BUILD)/kernel.bin
+BUILD      := $(BASE_BUILD)$(if $(KERNEL_TEST),-test-$(KERNEL_TEST))$(if $(TEST_SYSCALLS),-test-syscalls)
+ELF      := $(BUILD)/kernel.elf
+BIN      := $(BUILD)/kernel.bin
+USER_ELF := $(BUILD)/user.elf
+USER_BIN := $(BUILD)/user.bin
 
-# build/qemu-virt/cpu/boot.o for cpu/boot.S, and so on.
-KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
+# Object files: build/qemu-virt/kernel-side/cpu/boot.o for cpu/boot.S, and
+# build/qemu-virt/user-side/lib/printf.o for the shell's copy of lib/printf.c.
+KERNEL_OBJS := $(patsubst %,$(BUILD)/kernel-side/%.o,$(basename $(KERNEL_SRCS)))
+USER_OBJS   := $(patsubst %,$(BUILD)/user-side/%.o,$(basename $(USER_SRCS)))
 
 # ---------------------------------------------------------------------------
 # Build rules
@@ -152,26 +185,51 @@ KERNEL_OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(KERNEL_SRCS)))
 all: $(ELF) $(BIN)
 
 # Compile one C file. -MMD writes a .d file listing the headers it used, so
-# changing a header rebuilds everything that includes it.
-$(BUILD)/%.o: %.c Makefile
+# changing a header rebuilds everything that includes it. Kernel and shell
+# use the same flags; only the output directory differs.
+$(BUILD)/kernel-side/%.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -c $< -o $@
+
+$(BUILD)/user-side/%.o: %.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
 # Assemble one .S file (capital S: it goes through the C preprocessor first).
-$(BUILD)/%.o: %.S Makefile
+$(BUILD)/kernel-side/%.o: %.S Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
-# Link everything into an ELF file: the format QEMU and debuggers understand.
-$(ELF): $(KERNEL_OBJS) linker.ld
-	$(LD) $(LDFLAGS) $(KERNEL_OBJS) -o $@
+$(BUILD)/user-side/%.o: %.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -MMD -c $< -o $@
 
-# Strip the ELF down to the raw bytes that go into memory: the "flat binary".
-# This is what a Raspberry Pi loads, and what the size budget measures.
+# Step 1: link the shell on its own. If it calls a kernel function, this
+# fails with "undefined reference": user code can't reach the kernel (BLD-5).
+$(USER_ELF): $(USER_OBJS) user/user.ld
+	$(LD) $(USER_LDFLAGS) $(USER_OBJS) -o $@
+
+# Step 2: the shell's raw bytes, ready to be embedded in the kernel.
+$(USER_BIN): $(USER_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+# Step 3: kernel/user_image.S embeds user.bin with .incbin, so it must be
+# rebuilt whenever user.bin changes, and needs to know the file's path.
+$(BUILD)/kernel-side/kernel/user_image.o: kernel/user_image.S $(USER_BIN)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DUSER_IMAGE_PATH='"$(USER_BIN)"' -MMD -c $< -o $@
+
+# Step 4: link the kernel into an ELF file, the format QEMU and debuggers understand.
+$(ELF): $(KERNEL_OBJS) linker.ld
+	$(LD) $(KERNEL_LDFLAGS) $(KERNEL_OBJS) -o $@
+
+# Step 5: strip the ELF down to the raw bytes that go into memory: the
+# "flat binary". This is what a Raspberry Pi loads, and what the size
+# budget measures.
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@
 
--include $(KERNEL_OBJS:.o=.d)
+-include $(KERNEL_OBJS:.o=.d) $(USER_OBJS:.o=.d)
 
 # ---------------------------------------------------------------------------
 # Running and debugging
@@ -204,9 +262,14 @@ RUN_TESTS := python3 tests/run.py
 test: all
 	$(MAKE) --no-print-directory KERNEL_TEST=brk all
 	$(MAKE) --no-print-directory KERNEL_TEST=abort all
-	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(ELF)" tests/boot.txt tests/shell.txt tests/reboot.txt
+	$(MAKE) --no-print-directory KERNEL_TEST=stack all
+	$(MAKE) --no-print-directory TEST_SYSCALLS=1 all
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(ELF)" tests/boot.txt tests/shell.txt tests/reboot.txt \
+		tests/isolation.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-brk/kernel.elf" tests/crash_brk.txt
 	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-abort/kernel.elf" tests/crash_abort.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-stack/kernel.elf" tests/crash_stack.txt
+	$(RUN_TESTS) --cmd "$(TEST_QEMU) $(BASE_BUILD)-test-syscalls/kernel.elf" tests/syscalls.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(ELF)" tests/boot_el2.txt
 

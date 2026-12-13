@@ -8,8 +8,9 @@ console, and runs a small interactive shell. Along the way it shows the core ide
 of an operating system, from the first instruction after power-on to a protected
 user-mode program that makes system calls, in a codebase you can read in one sitting.
 
-> **Status:** milestones **M1 (Hello)** and **M2 (Shell)** are done: Grazie boots on QEMU
-> and runs an interactive shell over the serial console. Next up: kernel/user isolation (M3).
+> **Status:** milestones **M1 (Hello)**, **M2 (Shell)** and **M3 (Isolation)** are done:
+> Grazie boots on QEMU, turns on the MMU, and runs its shell as an unprivileged user
+> program that reaches the kernel only through system calls. Next up: the Raspberry Pi 4 (M4).
 
 ## Why Grazie?
 
@@ -108,9 +109,11 @@ New to the code? Read these files in this order. The guided tour in
 5. [`drivers/uart.c`](drivers/uart.c): the serial port
 6. [`kernel/console.c`](kernel/console.c) and [`lib/printf.c`](lib/printf.c): printing
 7. [`cpu/vectors.S`](cpu/vectors.S) and [`cpu/exceptions.c`](cpu/exceptions.c): what happens when things go wrong
-8. [`user/shell.c`](user/shell.c) and [`user/commands.c`](user/commands.c): the shell
-9. [`kernel/syscall.c`](kernel/syscall.c): the services the kernel offers the shell
-10. [`Makefile`](Makefile): how it's all built and tested
+8. [`cpu/mmu.c`](cpu/mmu.c): page tables, and who may touch which memory
+9. [`kernel/user_loader.c`](kernel/user_loader.c) and [`cpu/usermode.S`](cpu/usermode.S): starting the shell at EL0
+10. [`user/shell.c`](user/shell.c) and [`user/commands.c`](user/commands.c): the shell
+11. [`user/syscalls.S`](user/syscalls.S), [`kernel/syscall.c`](kernel/syscall.c) and [`kernel/uaccess.c`](kernel/uaccess.c): system calls, from both sides
+12. [`Makefile`](Makefile): how it's all built and tested
 
 ## Building and running
 

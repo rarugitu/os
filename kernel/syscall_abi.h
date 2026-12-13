@@ -8,14 +8,15 @@
  * user code (user/) may include, and it contains only plain definitions:
  * no kernel functions or variables.
  *
- * In M2 the shell is linked into the kernel and calls the sys_*() functions
- * directly. From M3 on it's a separate user-mode program and reaches the
- * kernel with the `svc` instruction, passing these same numbers (PRD 0005).
+ * The shell is a separate user-mode program. It reaches the kernel with
+ * the `svc` instruction: the call number goes in register x8, arguments in
+ * x0..x5, and the result comes back in x0 (PRD 0005).
+ *
+ * This header is also included by assembly (user/syscalls.S), which only
+ * understands the #defines, so the C struct is hidden from it.
  */
 #ifndef KERNEL_SYSCALL_ABI_H
 #define KERNEL_SYSCALL_ABI_H
-
-#include <stdint.h>
 
 /* System-call numbers (PRD 0005, SYS-1 .. SYS-6). */
 #define SYSCALL_EXIT    0
@@ -34,16 +35,21 @@
 #define POWER_OFF    0
 #define POWER_REBOOT 1
 
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+
 /* What the sysinfo system call reports, for the shell's `info` command. */
 struct system_info {
     uint64_t midr;          /* MIDR_EL1: which CPU model this is */
     uint64_t timer_hz;      /* system counter frequency (CNTFRQ_EL0) */
     uint64_t kernel_base;   /* where the kernel image starts in memory */
     uint64_t kernel_size;   /* memory used by the kernel: code, data and stacks, in bytes */
-    uint64_t user_base;     /* where the user program lives (0 before M3) */
+    uint64_t user_base;     /* where the user program lives */
     uint64_t user_size;     /* size of the user program's memory area */
+    uint64_t uart_base;     /* address of the serial port's registers (kernel-only!) */
     uint32_t caller_el;     /* Exception Level of the program asking */
     uint32_t kernel_el;     /* Exception Level of the kernel */
 };
+#endif /* __ASSEMBLER__ */
 
 #endif /* KERNEL_SYSCALL_ABI_H */

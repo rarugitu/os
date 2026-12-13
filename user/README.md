@@ -11,7 +11,13 @@ type, splits it into words and runs a built-in command.
 | `shell.h` | What the shell's files share. |
 | `syscalls.h` | The only way the shell talks to the kernel. |
 
-The shell never touches hardware or kernel variables. Everything goes through
-the few functions in `syscalls.h`. In M2 those are plain function calls into
-the kernel. In M3 the same shell runs as a separate, unprivileged user
-program, and those calls become real system calls.
+The shell is a separate program. It's linked on its own by `user.ld`, runs
+at EL0 (the CPU's unprivileged level), and can't see kernel memory or
+devices. Everything it needs, it asks the kernel for through the system
+calls in `syscalls.h`.
+
+| File | What it does |
+|------|--------------|
+| `start.S` | The program's entry point: calls `shell_main()`, then `exit`. |
+| `syscalls.S` | The system-call stubs: `mov x8, #N; svc #0; ret`. |
+| `user.ld` | Where the program goes in memory (the user block). |

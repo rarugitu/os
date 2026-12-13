@@ -143,20 +143,20 @@ that command's function.
 
 The shell never touches the UART or reads CPU registers itself. It calls a
 few functions declared in [`user/syscalls.h`](../user/syscalls.h):
-`sys_write`, `sys_read`, `sys_uptime`, `sys_info` and `sys_power`. Right now
-they're ordinary functions in [`kernel/syscall.c`](../kernel/syscall.c). That
-seems like an unnecessary detour, but it's deliberate. In the next milestone
-the shell becomes a separate, unprivileged program, and only these five calls
-have to change.
+`sys_write`, `sys_read`, `sys_uptime`, `sys_info` and `sys_power`. In M2 they
+were ordinary functions in the kernel. That seemed like an unnecessary
+detour, but it was deliberate: in M3 the shell becomes a separate,
+unprivileged program, and only these five calls had to change (chapter 3).
 
 ### 4. Some commands worth reading
 
 - **`uptime`** reads the system counter (`CNTPCT_EL0`) and turns ticks into
   nanoseconds without overflowing 64 bits (see `sys_uptime()`).
 - **`info`** decodes `MIDR_EL1`, the register that says which CPU this is.
-- **`peek 0x40080000`** shows the first bytes of Grazie itself. `d53800a1`
-  is the machine code for `mrs x1, mpidr_el1`, the first instruction in
-  `cpu/boot.S`!
+- **`peek 0x40200000`** shows the first bytes of the shell itself. The
+  first word is a `bl shell_main` instruction from `user/start.S`. (In M2,
+  `peek 0x40080000` showed the kernel's first instruction. Since M3 that's
+  forbidden; see chapter 3.)
 
 **Try it:** the top of `user/commands.c` walks you through adding your own
 command.
@@ -164,3 +164,102 @@ command.
 **What you've seen in M2:** polled input, echo and line editing, parsing
 into `argc`/`argv`, a command table, reading system registers, and a narrow
 interface between the shell and the kernel.
+
+---
+
+## Chapter 3 (M3): walls between the kernel and the shell
+
+Until now, the shell could read or overwrite anything: kernel variables,
+the stack, device registers. One bug in a command could quietly break the
+whole system. In M3 we build walls. The banner now says:
+
+```
+Grazie ... (EL1, timer 62500000 Hz)
+MMU on: kernel memory is protected from user programs.
+Type 'help' for commands.
+```
+
+### 1. Two privilege levels: EL1 and EL0
+
+The CPU runs code at an **Exception Level**. The kernel runs at **EL1**,
+where everything is allowed. The shell now runs at **EL0**, where the CPU
+itself refuses privileged instructions (like reading `SCTLR_EL1`) and where
+the MMU decides which memory is reachable. There are exactly two ways across:
+
+```
+          EL0: the shell                       EL1: the kernel
+  ┌──────────────────────────────┐      ┌──────────────────────────────┐
+  │ sys_write("hi", 2)           │      │                              │
+  │   mov x8, #1 ; svc #0  ──────┼─────▶│ user_exception_entry         │
+  │                              │      │   save registers (trap frame)│
+  │                              │      │   syscall_dispatch()         │
+  │   x0 = 2 (the result)  ◀─────┼──────┤   eret                       │
+  └──────────────────────────────┘      └──────────────────────────────┘
+```
+
+`svc` ("supervisor call") goes up, and `eret` ("exception return") comes
+back down. Read [`user/syscalls.S`](../user/syscalls.S) (the user side),
+then [`cpu/usermode.S`](../cpu/usermode.S) (the kernel side).
+
+### 2. Page tables: who may touch what
+
+[`cpu/mmu.c`](../cpu/mmu.c) builds the page tables and turns on the MMU.
+Every address still means the same thing (an *identity map*), but each
+piece of memory now has rules attached:
+
+| Memory | Kernel (EL1) | Shell (EL0) |
+|--------|--------------|-------------|
+| kernel code | read, execute | nothing |
+| kernel data and stack | read, write | nothing |
+| guard page below the stack | nothing | nothing |
+| user block (2 MiB) | read, write (never execute) | read, write, execute |
+| devices (UART) | read, write | nothing |
+
+Two details worth noticing:
+- The kernel may never *execute* user memory (the PXN bit). Otherwise a
+  kernel bug could be tricked into running code the user program wrote.
+- The kernel's code is read-only and its data is never executable ("W^X":
+  write or execute, never both).
+
+### 3. The shell becomes a separate program
+
+The shell is now linked on its own ([`user/user.ld`](../user/user.ld)) to
+run at the start of the user block. If it tried to call a kernel function,
+the link would fail with "undefined reference". The Makefile turns it into
+raw bytes (`user.bin`), and [`kernel/user_image.S`](../kernel/user_image.S)
+glues those bytes into the kernel with `.incbin`. At boot,
+[`kernel/user_loader.c`](../kernel/user_loader.c) wipes the user block,
+copies the shell in, and starts it at EL0 with `enter_user()`.
+
+### 4. Never trust a pointer from user space
+
+When the shell calls `sys_write(buffer, length)`, `buffer` is just a number
+it chose. The kernel runs at EL1 and *could* read kernel memory through it,
+so the MMU can't help here. That's why every user pointer goes through
+[`kernel/uaccess.c`](../kernel/uaccess.c) first: `user_range_ok()` checks that
+the whole range lies inside the user block, written carefully so that a huge
+`length` can't wrap around past the end of the address space.
+
+### 5. Try to break it
+
+The new `fault` command breaks one rule at a time:
+
+```
+> fault kread
+Reading kernel memory at 0x0000000040080000...
+
+[user fault: EC=0x24 (data abort from a lower EL) FAR=40080000 ELR=40200974]
+[the kernel is fine; restarting the shell]
+Type 'help' for commands.
+>
+```
+
+Try `kwrite`, `kexec`, `priv` and `dev` too, and `peek 0x40080000`, which
+worked in M2 and now faults. Each time the kernel notices, prints one
+line, and starts a fresh copy of the shell. If the kernel itself crosses a
+line, that's still a full panic: build with `make KERNEL_TEST=stack` to
+watch the kernel stack overflow into its guard page.
+
+**What you've seen in M3:** exception levels as privilege levels, page
+tables and permission bits, `svc` and `eret`, trap frames, loading a
+program, and why a kernel must check every pointer it's given.

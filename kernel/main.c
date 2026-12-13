@@ -8,19 +8,23 @@
  * The start-up order:
  *   1. start the board's devices (the UART),
  *   2. print a banner,
- *   3. optionally run a crash test (KERNEL_TEST=brk|abort, for `make test`),
- *   4. run the shell (user/shell.c). It never returns; if it somehow did,
- *      we'd power off.
+ *   3. build the page tables and turn on the MMU (cpu/mmu.c), which
+ *      separates kernel memory from user memory,
+ *   4. optionally run a crash test (KERNEL_TEST=..., for `make test`),
+ *   5. load the shell into user memory and start it at EL0
+ *      (kernel/user_loader.c). That never returns: from now on the kernel
+ *      only runs when the shell makes a system call or breaks a rule.
  *
- * Read next: board/qemu-virt.c (board_init), drivers/uart.c, then
- *            user/shell.c for what happens after the banner.
+ * Read next: board/qemu-virt.c (board_init), drivers/uart.c, cpu/mmu.c,
+ *            then kernel/user_loader.c.
  */
 #include <stdint.h>
 
 #include "kernel/kernel.h"
 #include "board/board.h"
 #include "cpu/cpu.h"
-#include "user/shell.h"
+#include "cpu/mmu.h"
+#include "kernel/user.h"
 
 /* Facts recorded at boot, used elsewhere (declared in kernel/kernel.h). */
 unsigned int kernel_boot_el;
@@ -39,6 +43,22 @@ uint64_t kernel_boot_ticks;
  * They prove that exceptions are caught and reported (PRD 0001 acceptance
  * criteria 2 and 3) instead of hanging silently.
  */
+#if defined(KERNEL_TEST_STACK)
+/* Calls itself with 256 bytes of stack each time, until the stack runs into
+ * the unmapped guard page below it (PRD 0005 MMU-7). "volatile" stops the
+ * compiler from optimizing the recursion away; "stop" is never set. */
+static volatile int stop;
+static int use_up_the_stack(int depth)
+{
+    volatile char space[256];
+    space[0] = (char)depth;
+    if (stop) {
+        return space[0];
+    }
+    return use_up_the_stack(depth + 1) + space[0];
+}
+#endif
+
 static void run_kernel_test(void)
 {
 #if defined(KERNEL_TEST_BRK)
@@ -48,6 +68,9 @@ static void run_kernel_test(void)
     kprintf("KERNEL_TEST: reading an address with nothing behind it\n");
     volatile uint32_t *nowhere = (volatile uint32_t *)BOARD_UNMAPPED_ADDRESS;
     kprintf("read %x\n", *nowhere);
+#elif defined(KERNEL_TEST_STACK)
+    kprintf("KERNEL_TEST: recursing until the stack overflows into the guard page\n");
+    kprintf("result %d\n", use_up_the_stack(0));
 #endif
 }
 
@@ -67,12 +90,10 @@ void kmain(unsigned int boot_el)
         kprintf("(started at EL%u, dropped to EL%u)\n", boot_el, current_el());
     }
 
+    mmu_init();
+    kprintf("MMU on: kernel memory is protected from user programs.\n");
+
     run_kernel_test();
 
-    /* In M2 the shell is just a function we call. In M3 it becomes a
-     * separate program running in user mode. */
-    shell_main();
-
-    kprintf("The shell returned: powering off.\n");
-    board_power_off();
+    user_program_start();
 }
