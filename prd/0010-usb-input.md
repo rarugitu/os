@@ -31,7 +31,7 @@ themselves (descriptors), and how a key press becomes a character.
 ## Goals
 
 - A Pi 4B with a USB keyboard and an HDMI screen runs the shell with no serial adapter.
-  Typing works in all four USB ports, directly or through one hub (Q3).
+  Typing works in all four USB ports, directly or through up to two hubs below the Pi's built-in one (D4).
 - A USB mouse moves a pointer on the screen. `mouse` prints the position and buttons as
   they change, until you press a key.
 - Serial input keeps working alongside the keyboard. Whichever has a character, the shell
@@ -49,7 +49,7 @@ themselves (descriptors), and how a key press becomes a character.
   mice. Report-protocol HID parsing (gaming mice, media keys) is out too.
 - Interrupts (MSI), and USB 3 SuperSpeed devices other than hubs passing USB 2 through.
 - The USB-C port (it's a different controller, DWC2, used for power).
-- Keyboard layouts other than US (Q1); Unicode characters.
+- Keyboard layouts other than US ANSI (D2); Unicode characters.
 - Mouse support in user programs beyond the `mouse` command's system call.
 - USB on Parallels. Its VM has a USB controller too, but M6 targets the Pi.
 
@@ -116,8 +116,8 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | USB-1 | P0 | `drivers/xhci.c`: controller reset; one command ring, one event ring (one segment); the device context array; scratchpad buffers if the controller asks. Every wait has a timeout. |
 | USB-2 | P0 | Port handling: detect connect, reset the port, read the speed. Then Enable Slot, Address Device (with route string and hub/TT fields for devices behind hubs), and read the device descriptor. |
 | USB-3 | P0 | Read the configuration descriptor (bounded, length-checked: a broken device can't make the kernel read past the buffer). Find a HID boot interface (class 3, subclass 1, protocol 1 keyboard / 2 mouse) or a hub (class 9). Set Configuration and configure its interrupt-IN endpoint. |
-| USB-4 | P0 | `drivers/usb_hub.c`: hub descriptor, port power, port reset, and port status for its downstream ports. Hubs can nest up to Q3's depth. |
-| USB-5 | P1 | Hot-plug: devices connected or removed after boot are noticed on the next poll. A removed keyboard or mouse frees its slot. |
+| USB-4 | P0 | `drivers/usb_hub.c`: hub descriptor, port power, port reset, and port status for its downstream ports. Hubs nest up to two levels below the Pi's built-in hub (D4). Each hub's status endpoint is polled, so port changes behind it are noticed (USB-5). |
+| USB-5 | P0 | Hot-plug (D3): devices connected or removed after boot are noticed on the next poll. A removed keyboard or mouse frees its slot. |
 | USB-6 | P0 | Boot messages, one line per device: `usb: keyboard on port 2 (via hub 1)`, `usb: mouse on port 3`, `usb: unsupported device 0x0781:0x5581 (class 8) on port 1`. |
 
 ### Keyboard and mouse
@@ -137,7 +137,8 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 |----|----------|-------------|
 | TST-18 | P0 | `tests/run.py` gets a step `! <monitor command>`, which sends a line to the QEMU monitor (`sendkey`, `mouse_move`, `mouse_button`) over a Unix socket. |
 | TST-19 | P0 | `tests/usb.txt` (QEMU `virt` with `qemu-xhci`, `usb-kbd`, `usb-mouse`): checks the boot messages. Types `echo hi` and Enter with `sendkey`, and expects `hi`. Runs `mouse`, moves and clicks with the monitor, and expects the reported changes. |
-| TST-20 | P0 | `tests/usb_hub.txt`: the same keyboard behind `usb-hub` (nested twice if Q3 says so). |
+| TST-20 | P0 | `tests/usb_hub.txt`: the same keyboard behind `usb-hub` nested three deep under QEMU: one hub standing in for the Pi's built-in hub, plus the two levels below it (D4). |
+| TST-23 | P0 | `tests/usb_hotplug.txt`: QEMU's monitor adds and removes devices while the shell runs (`device_add usb-kbd,id=k2`, `device_del k2`, and the same for a mouse and a hub with a keyboard). Grazie prints the attach and detach messages, and typing works on the new keyboard. |
 | TST-21 | P1 | `tests/usb_none.txt`: `qemu-xhci` with no devices, and also no controller at all. The shell works over serial, and the messages say so. |
 | TST-22 | P1 | A `KERNEL_TEST=baddesc` build corrupts a configuration descriptor right after reading it. The kernel must reject that device with a message, and not crash. |
 
@@ -148,9 +149,9 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
   - you can run every shell command, including `fault kread` and `poweroff`;
   - the pointer follows the mouse, and `mouse` reports it;
   - both work in each of the four ports.
-- The same works with the keyboard behind an external USB hub (Q3).
-- Unplugging and re-plugging the keyboard works (USB-5), or is listed as a known gap if
-  USB-5 slips.
+- The same works with the keyboard behind an external USB hub, and behind a hub inside another hub (D4).
+- Unplugging and re-plugging the keyboard and the mouse works, in every port and behind
+  a hub, with no reboot (USB-5, D3).
 - CI: `tests/usb.txt` and `tests/usb_hub.txt` pass on both toolchains, and every earlier
   test still passes.
 - `make size`, `make loc` and `make lint` pass within M6's 64 KiB / 5,500 lines (0008 D6).
@@ -192,18 +193,13 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | Keyboard input on the Pi | **A USB keyboard, in M6**, plus a USB mouse with an on-screen pointer and a `mouse` command (0008 D5). | 2026-12-13 |
+| D2 | Keyboard layout | **US (ANSI) only.** It also covers every ASCII character of the Polish programmer's layout. | 2026-12-13 |
+| D3 | Hot-plug | **Required (P0):** plugging and unplugging keyboards, mice and hubs after boot must work on the real Pi (USB-5, TST-23). | 2026-12-13 |
+| D4 | Hub depth | **Two levels below the Pi's built-in USB 2 hub**: a keyboard with its own hub, plugged into an external hub. Deeper trees print `usb: hub too deep` and are skipped. | 2026-12-13 |
 
 ## Open questions
 
-- **Q1: Keyboard layout.** (a) **US only** (recommended). The Polish programmer's layout
-  is the US layout for every ASCII character, so it's covered; Polish letters would also
-  need a non-ASCII font. (b) US plus a second layout chosen at build time
-  (`make KEYMAP=...`).
-- **Q2: Hot-plug (USB-5).** (a) **P1: nice to have, not blocking M6** (recommended). (b) P0:
-  plug in before boot isn't good enough.
-- **Q3: Hub depth.** (a) **Two levels below the Pi's built-in hub** (recommended): enough
-  for a keyboard that has its own hub inside, plugged into an external hub. (b) One level:
-  the built-in hub plus one external hub. (c) The full USB limit (5).
+None. Q1–Q3 became D2–D4.
 
 ## Verification tasks
 
@@ -240,3 +236,4 @@ board/qemu-virt.c       ECAM base address (QEMU virt)
 ## Changelog
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5, D7).
+- 2026-12-13: Q&A: decided D2–D4 (US layout, hot-plug required, two hub levels).

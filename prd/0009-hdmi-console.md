@@ -36,7 +36,7 @@ your memory.
 ## Non-goals
 
 - Graphics beyond text and the mouse pointer (0010): no windows, images or colours
-  per character (beyond the banner, Q3).
+  per character (beyond the accent colours, D4).
 - Screens on QEMU `virt` and Parallels. They stay serial-only; their console has no screen
   part (SCR-8).
 - Unicode. The font covers printable ASCII (0x20–0x7E); other bytes show as a box.
@@ -89,7 +89,7 @@ kprintf / SYSCALL_WRITE
   array of bytes (about 8 KiB). To scroll, it moves the grid up by one row and **redraws**
   the screen from the grid. That only writes to the framebuffer and never reads from it,
   and reading uncached memory is slow.
-- **Font:** 8×16 pixels per character (Q1). At 1920×1080 that's 240 columns × 67 rows. On
+- **Font:** Spleen 8×16 (D2). At 1920×1080 that's 240 columns × 67 rows. On
   screens wider than 2,000 pixels, each pixel is drawn 2×2.
 - **Mapping:** the framebuffer is mapped in the kernel's page tables as normal non-cacheable,
   kernel read/write, never executable, and never reachable from EL0.
@@ -99,7 +99,7 @@ kprintf / SYSCALL_WRITE
 | ID | Priority | Requirement |
 |----|----------|-------------|
 | SCR-1 | P0 | `drivers/mailbox.c` sends a property message on channel 8 and waits for the reply. It cleans the message's cache lines before sending and invalidates them before reading. A reply without the "success" code (`0x8000_0000`) or a timeout returns an error and never hangs. |
-| SCR-2 | P0 | `drivers/framebuffer.c` asks for 32 bits per pixel and the display's current size (tag `0x0004_0003`, Q2). It allocates the buffer and reads the pitch. If any step fails, it reports "no screen" and the kernel carries on, serial only. |
+| SCR-2 | P0 | `drivers/framebuffer.c` asks for 32 bits per pixel and the display's current size (tag `0x0004_0003`), falling back to 1280×720 if it reports none (D3). It allocates the buffer and reads the pitch. If any step fails, it reports "no screen" and the kernel carries on, serial only. |
 | SCR-3 | P0 | The framebuffer is mapped normal non-cacheable (a new MAIR slot), kernel-only and not executable. A user program can't reach it: `fault` tests must still fault on it. |
 | SCR-4 | P0 | `drivers/screen.c` draws text: printable ASCII from the font, `\n` (new line, scrolling at the bottom), `\r` (start of line), `\b` (one left), and wrapping at the right edge. Other bytes draw as a box glyph. |
 | SCR-5 | P0 | `kernel/console.c` sends every character to both the UART and the screen. The banner, `kprintf`, `SYSCALL_WRITE`, `fault` reports and crash dumps all appear on both. |
@@ -108,6 +108,7 @@ kprintf / SYSCALL_WRITE
 | SCR-8 | P0 | Boards without a screen (`qemu-virt`, `parallels`) build no screen code: `BOARD_HAS_SCREEN` is `0`, and their size and behaviour don't change. |
 | SCR-9 | P1 | `info` shows the screen: `Screen : 1920x1080, 32 bpp, 240x67 characters` (or `none`). |
 | SCR-10 | P1 | `board/rpi4-config.txt` adds `hdmi_force_hotplug=1` (a screen switched on after boot still works) and `disable_splash=1`. Each line is commented. |
+| SCR-11 | P1 | Colours (D4): light grey on black. The banner, `[user fault ...]` lines and crash dumps are drawn in colour, switched by a kernel-only call (`screen_set_colour()`), not by ANSI codes. Serial output is unchanged. |
 
 ### Testing
 
@@ -142,7 +143,7 @@ kprintf / SYSCALL_WRITE
   combining, that's a few milliseconds, which is fine for a scroll. Drawing one character
   writes 512 bytes.
 - **T5, font file:** `lib/font.c`: 95 glyphs × 16 bytes, one row of hex per glyph, plus
-  the box glyph. The font's licence notice goes in the file header (Q1).
+  the box glyph. Spleen's BSD 2-clause notice goes in the file header, and is listed in the README's licence section (D2).
 
 ## Alternatives considered
 
@@ -161,18 +162,13 @@ kprintf / SYSCALL_WRITE
 | # | Question | Decision | Date |
 |---|----------|----------|------|
 | D1 | Is a screen required on the Pi? | **Yes: HDMI is required, and serial stays** (0008 D5). | 2026-12-13 |
+| D2 | Font | **Spleen 8×16** (BSD 2-clause, compatible with MIT; its notice is kept in `lib/font.c`). Drawn 2×2 on screens wider than 2,000 pixels. | 2026-12-13 |
+| D3 | Resolution | **The mode the firmware negotiated with the monitor** (tag `0x0004_0003`), or **1280×720** when it reports none. | 2026-12-13 |
+| D4 | Colours | **Light grey on black, with the banner and fault and crash lines in colour**, through a kernel-only colour switch, not ANSI codes (SCR-11). | 2026-12-13 |
 
 ## Open questions
 
-- **Q1: Font.** (a) **Spleen 8×16** (BSD 2-clause, compatible with our MIT licence, crisp
-  at 1080p; recommended), (b) a public-domain 8×8 IBM-PC-style font drawn at 2× (16×16
-  cells, blockier, no notice needed), or (c) Terminus 8×16 (SIL Open Font Licence).
-- **Q2: Resolution.** (a) **Whatever the firmware negotiated with the monitor** (tag
-  `0x0004_0003`), falling back to 1280×720 when it reports none (recommended). (b) Always
-  1920×1080 (or 1280×720), set in `config.txt`.
-- **Q3: Colours.** (a) **Light grey on black, with the banner and `[user fault]` lines in a
-  colour** (recommended; needs a small "colour" escape inside the kernel only). (b) Plain
-  grey on black.
+None. Q1–Q3 became D2–D4.
 
 ## Verification tasks
 
@@ -198,3 +194,4 @@ kprintf / SYSCALL_WRITE
 ## Changelog
 
 - 2026-12-13: Initial draft, following 0008's Q&A (D5).
+- 2026-12-13: Q&A: decided D2–D4 (font, resolution, colours).
