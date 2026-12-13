@@ -54,6 +54,8 @@ struct system_info {
     uint32_t screen_height;
     uint32_t screen_columns; /* the screen in characters */
     uint32_t screen_rows;
+    uint32_t sleeps;        /* 1 if the CPU sleeps when idle (PRD 0011), 0 if it polls */
+    uint32_t idle_permille; /* time asleep since boot, in tenths of a percent */
 };
 
 /* What mouse(state) fills in (PRD 0010 HID-5). */

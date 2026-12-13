@@ -52,6 +52,18 @@
 #define BOARD_DEVICE_BASE 0xFE000000UL
 #define BOARD_DEVICE_SIZE 0x01800000UL
 
+/* The "spin table": one 8-byte slot per core, core 0's first. The firmware
+ * keeps cores 1-3 waiting in a loop that reads their slots (0xE0, 0xE8,
+ * 0xF0), and jumps to the address one holds once it's not 0. As in the
+ * Pi's device tree, "cpu-release-addr". */
+#define BOARD_SPIN_TABLE 0xD8UL
+#define BOARD_CORES      4
+
+/* The GIC-400 interrupt controller, a GICv2 (PRD 0011 GIC-3). It's just past
+ * the device area, so drivers/gic.c maps its CPU interface itself. */
+#define BOARD_GICD_BASE 0xFF841000UL
+#define BOARD_GICC_BASE 0xFF842000UL
+
 /* PCI Express (PRD 0010 PCI-2). The USB sockets belong to a VL805 USB
  * controller on PCIe, which Heniek starts itself (board/rpi4-pcie.c). The
  * CPU reaches PCIe addresses 0xC000_0000.. through its window at

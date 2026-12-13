@@ -27,6 +27,8 @@
 #                             ACPI tables, screen modes, PCI and USB devices
 #   USB_DEBUG=1               the kernel prints what USB devices say: descriptors,
 #                             port changes and every report (make parallels USB_DEBUG=1)
+#   IDLE_DEBUG=1              every 2 s the kernel prints how it slept: wake-ups, time
+#                             asleep and awake for each, USB events (PRD 0011)
 #
 # Everything is built into build/<board>/, never next to the sources.
 
@@ -38,7 +40,7 @@ BOARD     ?= qemu-virt
 TOOLCHAIN ?= llvm
 
 # The milestone we are working on decides the size budgets (PRD 0000).
-MILESTONE := M6
+MILESTONE := M7
 
 # The version string printed in the banner: the current git commit (BLD-4).
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo unknown)
@@ -164,6 +166,9 @@ endif
 ifneq ($(USB_DEBUG),)
   CFLAGS += -DUSB_DEBUG
 endif
+ifneq ($(IDLE_DEBUG),)
+  CFLAGS += -DIDLE_DEBUG
+endif
 
 # Linker flags shared by the kernel and the shell.
 LDFLAGS_COMMON := -nostdlib --gc-sections -z max-page-size=4096
@@ -196,9 +201,11 @@ KERNEL_SRCS := \
 	drivers/xhci.c \
 	drivers/usb.c \
 	drivers/hid.c \
+	drivers/gic.c \
 	kernel/main.c \
 	kernel/boot_info.c \
 	kernel/console.c \
+	kernel/idle.c \
 	kernel/panic.c \
 	kernel/syscall.c \
 	kernel/uaccess.c \
@@ -264,13 +271,14 @@ all: $(ELF) $(BIN) $(if $(filter parallels,$(BOARD)),$(BOOT_ISO))
 # Compile one C file. -MMD writes a .d file listing the headers it used, so
 # changing a header rebuilds everything that includes it. Kernel and shell
 # use the same flags; only the output directory differs.
-# USB_DEBUG builds into the same folder (so `make parallels USB_DEBUG=1` boots
-# it), so like LOADER_DEBUG below, its value is kept in a file that the
+# USB_DEBUG and IDLE_DEBUG build into the same folder (so `make parallels
+# USB_DEBUG=1` boots it), so like LOADER_DEBUG below, its value is kept in a file that the
 # kernel's files depend on: switching it rebuilds them.
 KERNEL_SETTINGS := $(BUILD)/kernel-side/settings.txt
 ifeq ($(filter clean,$(MAKECMDGOALS)),)
-  $(shell mkdir -p $(BUILD)/kernel-side && echo 'USB_DEBUG=$(USB_DEBUG)' | \
-          cmp -s - $(KERNEL_SETTINGS) || echo 'USB_DEBUG=$(USB_DEBUG)' > $(KERNEL_SETTINGS))
+  KERNEL_SETTING_TEXT := USB_DEBUG=$(USB_DEBUG) IDLE_DEBUG=$(IDLE_DEBUG)
+  $(shell mkdir -p $(BUILD)/kernel-side && echo '$(KERNEL_SETTING_TEXT)' | \
+          cmp -s - $(KERNEL_SETTINGS) || echo '$(KERNEL_SETTING_TEXT)' > $(KERNEL_SETTINGS))
 endif
 
 $(BUILD)/kernel-side/%.o: %.c Makefile $(KERNEL_SETTINGS)
@@ -428,10 +436,10 @@ RUN_TESTS := python3 tests/run.py
 # the Pi (real or emulated) always starts at EL2.
 ifeq ($(BOARD),qemu-virt)
   MAIN_CASES := tests/boot.txt tests/shell.txt tests/reboot.txt tests/isolation.txt \
-	tests/usb_nocontroller.txt
+	tests/usb_nocontroller.txt tests/idle.txt tests/stop.txt
 else
   # shell.txt types QEMU-virt addresses (peek 0x40200000), so it's virt-only.
-  MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt
+  MAIN_CASES := tests/boot_el2.txt tests/reboot.txt tests/isolation.txt tests/idle.txt tests/stop.txt
 endif
 
 # UEFI firmware for QEMU (edk2), to test the EFI loader (PRD 0007 TST-10):
@@ -498,6 +506,11 @@ ifeq ($(BOARD),qemu-virt)
 	$(MAKE) --no-print-directory KERNEL_TEST=lostreport all
 	$(RUN_TESTS) --cmd "$(call USB_QEMU,-device usb-mouse,$(BASE_BUILD)-test-lostreport/$(IMAGE_NAME))" \
 		tests/usb_lostreport.txt
+	@# GICv3, the interrupt controller Parallels has (PRD 0011 TST-30).
+	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)gic-version=3,$(TEST_QEMU)) $(QEMU_IMAGE)" \
+		tests/boot.txt tests/shell.txt tests/idle.txt tests/stop.txt
+	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)gic-version=3,$(call USB_QEMU,-device usb-kbd -device usb-mouse,$(QEMU_IMAGE)))" \
+		tests/usb.txt
 	@# The same kernel, started at EL2 like on a Raspberry Pi (TST-7).
 	$(RUN_TESTS) --cmd "$(subst -M virt,-M virt$(,)virtualization=on,$(TEST_QEMU)) $(QEMU_IMAGE)" tests/boot_el2.txt
 	@# The same kernel again, started by UEFI firmware through the EFI loader,

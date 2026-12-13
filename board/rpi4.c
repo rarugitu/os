@@ -58,8 +58,31 @@ static void gpio_set_function(unsigned int pin, uint32_t function)
     *gpio_register(GPIO_PUP_PDN_CNTRL_REG0) = pull;
 }
 
+/* In cpu/boot.S: sleep forever with wfi. */
+extern char park_core[];
+
+/*
+ * The other three cores wait in the firmware's loop: wfe ("wait for event"),
+ * then check the spin table for an address to jump to. On a real chip wfe
+ * sleeps, but QEMU wakes it at once, so each waiting core used a whole host
+ * CPU (PRD 0011). We give them park_core instead, where they sleep with wfi.
+ * Caches are still off here, so the cores see the write in memory; sev
+ * ("send event") wakes them to look.
+ */
+static void park_other_cores(void)
+{
+    for (int core = 1; core < BOARD_CORES; core++) { /* core 0 is us */
+        uint64_t slot = BOARD_SPIN_TABLE + (uint64_t)core * sizeof(uint64_t);
+        /* One str instruction, not a C pointer: GCC rejects pointers into the
+         * first 4 KiB, which it takes for mistakes (NULL plus something). */
+        __asm__ volatile("str %0, [%1]" : : "r"((uint64_t)park_core), "r"(slot) : "memory");
+    }
+    __asm__ volatile("dsb sy\n\tsev");
+}
+
 void board_init(void)
 {
+    park_other_cores();
     gpio_set_function(UART_TX_PIN, GPFSEL_ALT0);
     gpio_set_function(UART_RX_PIN, GPFSEL_ALT0);
     uart_init();

@@ -139,7 +139,11 @@ zero_bss_done:
     mov     x1, x20
     bl      kmain                   // bl = "branch with link" (a call)
 
-    /* kmain should never return. If it does, fall through and sleep. */
+    /* kmain should never return. If it does, fall through and sleep.
+     * wfi, not wfe: no interrupt is ever sent to a parked core, so it sleeps
+     * for good. (QEMU treats wfe as "yield": a core in a wfe loop uses a
+     * whole host CPU; PRD 0011.) board/rpi4.c sends the Pi's other cores here. */
+    .global park_core
 park_core:
-    wfe                             // Wait For Event: low-power sleep
+    wfi                             // Wait For Interrupt: low-power sleep
     b       park_core               // woke up anyway? sleep again

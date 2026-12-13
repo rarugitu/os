@@ -13,6 +13,8 @@ A driver is the code that knows how to operate one kind of device.
 | `xhci.c` / `.h` | The USB 3 controller: its registers, and the rings of commands, transfers and events it shares with us in memory. |
 | `usb.c` / `.h` | USB devices: notices them come and go, asks who they are (descriptors), and sets up keyboards, mice and the hubs between them. Read after `xhci.c`. |
 | `hid.c` / `.h` | Keyboards, mice and tablets: turns their reports into typed characters and a pointer position (a hand on the screen). |
+| `timer.h` | The CPU's own timer as an alarm clock: "interrupt me in N microseconds" (PRD 0011). |
+| `gic.c` / `.h` | The interrupt controller (GICv2 or GICv3): lets exactly one interrupt through, the timer's, so the CPU can sleep until it (PRD 0011). |
 
 Drivers take their addresses from the board (`board/<name>.h`), so the same
 driver works on every machine that has the same device.

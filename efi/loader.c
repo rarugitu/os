@@ -269,6 +269,33 @@ static void find_pcie(void)
     }
 }
 
+/* Where the GIC is (PRD 0011 GIC-3): the MADT's GIC entries. Only the first
+ * CPU interface counts: that's core 0's, the one Heniek runs on. */
+static void find_gic(void)
+{
+    const uint8_t *madt = find_acpi_table("APIC");
+    if (!madt) {
+        return;
+    }
+    uint32_t length = read_u32(madt + ACPI_LENGTH);
+    uint64_t own_gicr = 0; /* core 0's redistributor, from its GICC entry */
+    for (uint32_t at = MADT_FIRST_ENTRY; at + 2 <= length && madt[at + 1] >= 2; at += madt[at + 1]) {
+        const uint8_t *entry = madt + at;
+        if (entry[0] == MADT_GICD) {
+            info.gicd = read_u64(entry + GICD_BASE);
+            info.gic_version = entry[GICD_VERSION];
+        } else if (entry[0] == MADT_GICR && !info.gicr) {
+            info.gicr = read_u64(entry + GICR_BASE);
+        } else if (entry[0] == MADT_GICC && !info.gicc) {
+            info.gicc = read_u64(entry + GICC_BASE);
+            own_gicr = read_u64(entry + GICC_GICR_BASE);
+        }
+    }
+    if (!info.gicr) {
+        info.gicr = own_gicr; /* no redistributor range: use the one in GICC */
+    }
+}
+
 /* ---- The memory map --------------------------------------------------------- */
 static efi_status get_memory_map(uint64_t *map_key, uint64_t *map_size,
                                  uint64_t *descriptor_size)
@@ -345,6 +372,7 @@ efi_status efi_main(efi_handle image, struct efi_system_table *table)
     uint64_t kernel_size = (uint64_t)(kernel_image_end - kernel_image_start);
     memcpy((void *)KERNEL_BASE_ADDRESS, kernel_image_start, kernel_size);
     find_pcie();
+    find_gic();
     memcpy(info.magic, BOOT_INFO_MAGIC, BOOT_INFO_MAGIC_LENGTH);
     info.version = BOOT_INFO_VERSION;
     memcpy((void *)BOOT_INFO_ADDRESS, &info, sizeof(info));

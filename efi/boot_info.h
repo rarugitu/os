@@ -23,7 +23,7 @@
 
 #define BOOT_INFO_MAGIC        "HENIEKBI" /* 8 bytes, no terminating zero stored */
 #define BOOT_INFO_MAGIC_LENGTH 8
-#define BOOT_INFO_VERSION      1    /* bump when the layout below changes */
+#define BOOT_INFO_VERSION      2    /* bump when the layout below changes (2: the GIC) */
 #define BOOT_INFO_BELOW_KERNEL 4096 /* the record's page: just below the kernel */
 
 /* How a framebuffer pixel is laid out in memory, as 4 bytes. */
@@ -43,7 +43,10 @@ struct boot_info {
     uint32_t pcie_first_bus;            /* PCIe buses covered by the ECAM area (for 0010) */
     uint64_t pcie_ecam;                 /* PCIe configuration space (ECAM), or 0 if none */
     uint32_t pcie_last_bus;
-    uint32_t reserved; /* keeps the size a multiple of 8 */
+    uint32_t gic_version; /* from ACPI's MADT (PRD 0011 GIC-3): 2, 3, or 0 if not said */
+    uint64_t gicd;        /* the GIC's distributor, or 0 if no MADT */
+    uint64_t gicc;        /* GICv2's CPU interface */
+    uint64_t gicr;        /* GICv3's redistributors */
 };
 
 #endif /* EFI_BOOT_INFO_H */

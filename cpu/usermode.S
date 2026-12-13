@@ -28,23 +28,19 @@
  */
 #include "cpu/exceptions.h"
 
-/* SPSR value for entering the user program: bits [3:0] = 0000 means "EL0
- * using SP_EL0", and bits [9:6] = 1111 keep all interrupts masked (Heniek
- * doesn't use interrupts yet). */
-.equ SPSR_EL0_INTERRUPTS_MASKED, 0x3c0
-
     .section .text
 
 /*
- * enter_user(entry_point, stack_top): start running at EL0. Never returns.
+ * enter_user(entry_point, stack_top, state): start running at EL0. Never returns.
  *   x0 = address of the program's first instruction
  *   x1 = top of the program's stack
+ *   x2 = its state (SPSR): EL0, and which interrupts are masked
+ *        (kernel/user_loader.c)
  */
     .global enter_user
 enter_user:
     msr     elr_el1, x0             // where eret will continue
     msr     sp_el0, x1              // the user program's own stack pointer
-    mov     x2, #SPSR_EL0_INTERRUPTS_MASKED
     msr     spsr_el1, x2            // the state eret will switch to: EL0
 
     /* Nothing on the kernel stack is needed any more: the next time we
@@ -88,12 +84,12 @@ enter_user:
     eret                            // drop to EL0 and jump to entry_point
 
 /*
- * user_exception_entry: everything that happens in the user program and
- * needs the kernel arrives here (vector slot 8, "lower EL, synchronous").
- * The CPU has already switched to EL1 and to the kernel's stack (SP_EL1).
+ * Saving and restoring the program's registers: all of x0..x30, its stack
+ * pointer, where it was (ELR) and its state (SPSR), in a trap frame on the
+ * kernel's stack (cpu/exceptions.h). The CPU has already switched to EL1 and
+ * to the kernel's stack (SP_EL1).
  */
-    .global user_exception_entry
-user_exception_entry:
+.macro SAVE_USER_FRAME
     sub     sp, sp, #FRAME_SIZE     // room for a trap frame on the kernel stack
     SAVE_X0_TO_X30                  // save the program's registers
     mrs     x0, sp_el0
@@ -102,10 +98,31 @@ user_exception_entry:
     str     x0, [sp, #FRAME_ELR]    // where the program was
     mrs     x0, spsr_el1
     str     x0, [sp, #FRAME_SPSR]   // the program's CPU state
+    mov     x0, sp                  // argument for C: pointer to the trap frame
+.endm
 
-    mov     x0, sp                  // argument: pointer to the trap frame
+/*
+ * user_exception_entry: everything the user program does that needs the
+ * kernel arrives here (vector slot 8, "lower EL, synchronous"): system
+ * calls and faults.
+ */
+    .global user_exception_entry
+user_exception_entry:
+    SAVE_USER_FRAME
     bl      handle_user_exception   // C decides what to do (cpu/exceptions.c)
+    b       return_to_user
 
+/*
+ * user_interrupt_entry: the timer interrupted the program (vector slot 9,
+ * "lower EL, IRQ"; PRD 0011 BRK-1). The program didn't ask for this, so it
+ * must not notice: every register goes back exactly as it was.
+ */
+    .global user_interrupt_entry
+user_interrupt_entry:
+    SAVE_USER_FRAME
+    bl      handle_user_interrupt   // look for Ctrl+C (kernel/idle.c)
+
+return_to_user:
     /* Back to the user program, with whatever C left in the frame. */
     ldr     x0, [sp, #FRAME_SP]
     msr     sp_el0, x0
@@ -113,6 +130,6 @@ user_exception_entry:
     msr     elr_el1, x0
     ldr     x0, [sp, #FRAME_SPSR]
     msr     spsr_el1, x0
-    RESTORE_X0_TO_X30               // includes x0: the system call's result
+    RESTORE_X0_TO_X30               // includes x0: a system call's result
     add     sp, sp, #FRAME_SIZE
     eret                            // return to EL0

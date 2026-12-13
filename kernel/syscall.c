@@ -26,6 +26,7 @@
 #include "cpu/mmu.h"
 #include "drivers/hid.h"
 #include "drivers/screen.h"
+#include "lib/string.h"
 
 /* Linker-script symbols: their *addresses* are what we want (see linker.ld). */
 extern char __kernel_start[], __kernel_end[], __user_base[];
@@ -115,6 +116,8 @@ static long syscall_sysinfo(const struct trap_frame *frame, uint64_t user_info)
     info.screen_height = screen.height;
     info.screen_columns = screen.columns;
     info.screen_rows = screen.rows;
+    info.sleeps = (uint32_t)idle_can_sleep();
+    info.idle_permille = idle_permille();
     return copy_to_user(user_info, &info, sizeof(info));
 }
 
@@ -130,17 +133,35 @@ static long syscall_power(uint64_t operation)
     return ERROR_INVALID;
 }
 
-/* mouse(state): where the pointer is, and whether a key is waiting (PRD 0010 HID-5). */
-static long syscall_mouse(uint64_t user_state)
+/* mouse(state): where the pointer is, and whether a key is waiting (PRD 0010
+ * HID-5). It returns when something changed since the last call, or after
+ * 100 ms: so the `mouse` command, which asks over and over, mostly sleeps
+ * (PRD 0011 IDLE-3). */
+#define MOUSE_WAIT_DIVISOR 10 /* a tenth of a second */
+
+static void read_mouse(struct mouse_state *state)
 {
     struct hid_pointer pointer;
-    struct mouse_state state;
-    state.key_waiting = (uint32_t)console_key_waiting(); /* also polls USB: news first */
+    state->key_waiting = (uint32_t)console_key_waiting(); /* also polls USB: news first */
     hid_pointer(&pointer);
-    state.x = pointer.x;
-    state.y = pointer.y;
-    state.buttons = pointer.buttons;
-    state.present = (uint32_t)pointer.present;
+    state->x = pointer.x;
+    state->y = pointer.y;
+    state->buttons = pointer.buttons;
+    state->present = (uint32_t)pointer.present;
+}
+
+static long syscall_mouse(uint64_t user_state)
+{
+    static struct mouse_state last; /* what the previous call returned */
+    struct mouse_state state;
+    uint64_t give_up = read_sysreg(cntpct_el0) + read_sysreg(cntfrq_el0) / MOUSE_WAIT_DIVISOR;
+
+    read_mouse(&state);
+    while (memcmp(&state, &last, sizeof(state)) == 0 && read_sysreg(cntpct_el0) < give_up) {
+        cpu_idle();
+        read_mouse(&state);
+    }
+    last = state;
     return copy_to_user(user_state, &state, sizeof(state));
 }
 

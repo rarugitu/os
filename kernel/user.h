@@ -20,6 +20,12 @@ __attribute__((noreturn)) void user_program_start(void);
 /* The program called exit(code): report it and start it again. Never returns. */
 __attribute__((noreturn)) void user_program_exited(int code);
 
+/* Ctrl+C stopped the program (PRD 0011 BRK-2): report it and start it again. */
+__attribute__((noreturn)) void user_program_stopped(void);
+
+/* The timer interrupted the program (cpu/usermode.S, kernel/idle.c). */
+void handle_user_interrupt(struct trap_frame *frame);
+
 /* The program broke the rules: report it and start it again. Never returns. */
 __attribute__((noreturn)) void user_program_fault(const struct trap_frame *frame, uint64_t esr,
                                                   uint64_t fault_address);

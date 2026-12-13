@@ -6,7 +6,7 @@ type, splits it into words and runs a built-in command.
 | File | What it does |
 |------|--------------|
 | `shell.c` | **Start here.** The main loop and the line editor (echo, Backspace, Ctrl-C, ...). |
-| `commands.c` | The commands: `help`, `echo`, `uptime`, `info`, `peek`, `fault`, `mouse`, `reboot`, `poweroff`. Starts with an exercise: add your own. |
+| `commands.c` | The commands: `help`, `echo`, `uptime`, `info`, `peek`, `fault`, `mouse`, `spin`, `reboot`, `poweroff`. Starts with an exercise: add your own. |
 | `print.c` | `printf()` for the shell, sending text through `sys_write()`. |
 | `shell.h` | What the shell's files share. |
 | `syscalls.h` | The only way the shell talks to the kernel. |

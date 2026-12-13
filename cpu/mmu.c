@@ -146,7 +146,7 @@ extern char __kernel_stack_bottom[], __kernel_stack_top[], __kernel_end[], __use
 extern char __dma_start[], __dma_end[];
 
 /* Regions found at boot, mapped by mmu_init (mmu_add_region). */
-#define MAX_REGIONS 4
+#define MAX_REGIONS 6 /* framebuffer, PCIe controller and window, USB, the GIC, spare */
 static struct {
     uint64_t base, size;
     int kind; /* MMU_DEVICE or MMU_FRAMEBUFFER */

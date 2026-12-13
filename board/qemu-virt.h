@@ -13,6 +13,7 @@
  * Memory map (the parts Heniek uses):
  *
  *   0x0000_0000  flash memory (unused)
+ *   0x0800_0000  GIC interrupt controller (PRD 0011)
  *   0x0900_0000  PL011 UART: the serial console
  *   0x4000_0000  start of RAM (128 MiB with -m 128M)
  *   0x4008_0000  Heniek's kernel image is loaded here (see linker.ld)
@@ -50,6 +51,12 @@
 /* PCI Express (PRD 0010): where configuration space is (ECAM), and the
  * memory window for devices' registers. Through the EFI loader, the
  * firmware's own values in the boot info record are used instead. */
+/* The GIC (PRD 0011): GICv2 by default; with -M virt,gic-version=3 the
+ * redistributors take GICC's place. drivers/gic.c asks the CPU which one. */
+#define BOARD_GICD_BASE 0x08000000UL
+#define BOARD_GICC_BASE 0x08010000UL
+#define BOARD_GICR_BASE 0x080A0000UL
+
 #define BOARD_PCIE_ECAM   0x4010000000UL
 #define BOARD_PCIE_WINDOW 0x10000000UL
 

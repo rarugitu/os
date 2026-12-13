@@ -92,10 +92,12 @@ exception_vectors:
     PANIC_SLOT 6
     PANIC_SLOT 7
     /* 0x400: from a lower EL in 64-bit mode: the user program.
-     * Synchronous = a system call or a fault: hand it to cpu/usermode.S. */
+     * Synchronous = a system call or a fault; IRQ = the timer's tick
+     * (PRD 0011 BRK-1). Both are handled in cpu/usermode.S. */
     .balign VECTOR_SLOT_SIZE
     b       user_exception_entry
-    PANIC_SLOT 9                    // interrupts are masked: never expected
+    .balign VECTOR_SLOT_SIZE
+    b       user_interrupt_entry
     PANIC_SLOT 10
     PANIC_SLOT 11
     /* 0x600: from a lower EL in 32-bit mode. Heniek never runs 32-bit code. */
