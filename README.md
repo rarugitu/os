@@ -8,11 +8,13 @@ console, and runs a small interactive shell. Along the way it shows the core ide
 of an operating system, from the first instruction after power-on to a protected
 user-mode program that makes system calls, in a codebase you can read in one sitting.
 
-> **Status:** milestones M1–M5 are implemented. Grazie boots on QEMU, turns on the
-> MMU, and runs its shell as an unprivileged user program that reaches the kernel only
-> through system calls. The same code builds for the Raspberry Pi 4 and for a Parallels
+> **Status:** milestones M1–M5 are implemented, and M6 is under way: the USB stick
+> image (PRD 0008) is done, the HDMI console (0009) and USB keyboard and mouse (0010)
+> are next. Grazie boots on QEMU, turns on the MMU, and runs its shell as an
+> unprivileged user program that reaches the kernel only through system calls. The same
+> code builds for the Raspberry Pi 4 (from a USB stick or SD card) and for a Parallels
 > Desktop VM (started by UEFI through a small EFI loader). Still to do: checks on a real
-> Pi (M4) and in a real Parallels VM (M5); both pass their tests under QEMU.
+> Pi (M4, M6) and in a real Parallels VM (M5); all pass their tests under QEMU.
 
 ## Why Grazie?
 
@@ -139,8 +141,9 @@ Want to see a crash report? `make run KERNEL_TEST=brk`, `KERNEL_TEST=abort` or
 `KERNEL_TEST=stack` (a kernel stack overflow hitting the guard page).
 
 For the Raspberry Pi 4, add `BOARD=rpi4`: `make run BOARD=rpi4` boots QEMU's emulated
-Pi 4, and `make sdcard BOARD=rpi4` prepares an SD card for a real one (see
-[`board/README.md`](board/README.md) for the wiring).
+Pi 4. For a real one, `make image BOARD=rpi4` builds a disk image for a USB stick or SD
+card, and `make usb DISK=/dev/diskN` writes it (see [`docs/usb.md`](docs/usb.md); the
+wiring is in [`board/README.md`](board/README.md)).
 
 On a Mac with Parallels Desktop: `make parallels-setup` once, then `make parallels`
 (see [`docs/parallels.md`](docs/parallels.md)).

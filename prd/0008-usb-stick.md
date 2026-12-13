@@ -1,6 +1,6 @@
 # 0008 — Booting from a USB stick
 
-- Status: Draft
+- Status: Implemented (M6, part 1 of 3); the check on a real Pi is still to do
 - Owner: @rarugitu
 - Milestone: M6 (Stick, Screen and USB), together with 0009 (HDMI console) and 0010 (USB keyboard and mouse)
 - Last updated: 2026-12-13
@@ -86,7 +86,7 @@ make image BOARD=rpi4
   ├─ kernel8.img                    (unchanged M4 build)
   ├─ firmware files                 (tools/fetch_firmware.py, SHA-256 checked, cached)
   ├─ config.txt                     (board/rpi4-config.txt)
-  └─ tools/make_boot_image.py --disk
+  └─ tools/make_disk_image.py
         writes build/rpi4/grazie.img:
           sector 0          MBR partition table, one entry: type 0x0C (FAT32 LBA), bootable
           1 MiB onwards     FAT32 file system "GRAZIE", holding the files above
@@ -112,7 +112,7 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
 | ID | Priority | Requirement |
 |----|----------|-------------|
 | IMG-1 | P0 | `make image BOARD=rpi4` builds `build/rpi4/grazie.img`: an MBR with one bootable FAT32 (type `0x0C`) partition, starting at 1 MiB, labelled `GRAZIE`. It holds the checked firmware files, `config.txt` and `kernel8.img`. |
-| IMG-2 | P0 | The image is written by `tools/make_boot_image.py`, using only the Python standard library. It also works on macOS without Homebrew, apart from the toolchain. |
+| IMG-2 | P0 | The image is written by `tools/make_disk_image.py`, using only the Python standard library. It also works on macOS without Homebrew, apart from the toolchain. |
 | IMG-3 | P0 | The same image boots a Pi 4B from a USB stick (USB 2 or USB 3 port) and from an SD card. |
 | IMG-4 | P1 | `make image` also writes `grazie.img.zip` (Python's `zipfile`): a small download for CI artifacts. Etcher and Raspberry Pi Imager read the `.zip` directly. |
 | IMG-5 | P1 | Building twice gives a byte-identical image: fixed timestamps, volume ID and ordering. Then CI artifacts and checksums are reproducible. |
@@ -172,6 +172,25 @@ make usb DISK=/dev/disk4          (macOS; Linux: DISK=/dev/sdX)
   Ctrl-T shows progress (SIGINFO). `status=progress` exists on recent macOS only (V4).
 - **T5, why not `hdiutil`/`newfs_msdos`:** they're macOS-only and wouldn't run in CI (Linux),
   and they add timestamps that make images differ build to build (IMG-5).
+
+## Implementation notes (M6, part 1)
+
+- **A separate script:** the disk image is written by a new `tools/make_disk_image.py`,
+  rather than a `--disk` mode of `make_boot_image.py` (the M5 ISO writer). Each script
+  has one job, and the FAT32 code with long names reads better on its own.
+- **`make image-check`** (TST-11, TST-12): `sfdisk --dump` finds one bootable type-`c`
+  partition at 2048 sectors, 129,024 long. `fsck.vfat -n` finds no problems. Every boot
+  file read back with `mcopy` is byte-identical. A second build is byte-identical (IMG-5).
+  The `kernel8.img` taken from the image passes the Pi cases under QEMU `raspi4b`. CI runs
+  it on both toolchains and uploads `grazie.img.zip` (about 1.4 MiB).
+- **`make usb`** (WR-2 to WR-5) was tested through its unit tests (TST-14, 11 cases: a
+  stick, the internal disk, an APFS container, a partition, big disks, on macOS and
+  Linux). It wasn't run against a real stick here: no Mac and no USB devices in the
+  build sandbox.
+- **Long names everywhere:** every file gets VFAT long-name entries, even names that fit
+  8.3 (`config.txt`), so lower-case names look right on every OS.
+- **Budgets:** no kernel change. `MILESTONE` is now M6, so `make size` and `make loc`
+  check against 64 KiB and 5,500 lines (D6).
 
 ## Alternatives considered
 
@@ -235,3 +254,4 @@ None. The draft's Q1–Q6 became D2–D7.
 
 - 2026-12-13: Initial draft.
 - 2026-12-13: Q&A: decided D2–D7. Screen and USB input moved to 0009 and 0010.
+- 2026-12-13: Implemented (image, `make usb`, CI checks); see the implementation notes.

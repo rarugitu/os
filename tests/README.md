@@ -7,6 +7,10 @@ replies, with no human at the keyboard (PRD 0003, TST-1 to TST-9).
   for each case file and prints `PASS` or `FAIL` for each one. If a file fails, it also
   prints the whole serial transcript so you can see what went wrong.
 - `*.txt` are the case files: the tests themselves, written as data.
+- `test_*.py` are unit tests of the host tools (Python `unittest`). `test_write_image.py`
+  feeds `make usb`'s safety checks recorded disk descriptions (PRD 0008 TST-14).
+- `make image-check BOARD=rpi4` checks the USB stick image with `sfdisk`, `fsck.vfat`
+  and `mtools`, then runs the Pi cases on the kernel copied back out of it (TST-11, TST-12).
 
 | Case file | Kernel build | What it checks |
 |-----------|--------------|----------------|
