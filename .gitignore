@@ -1,0 +1,3 @@
+# Everything the Makefile builds goes here; never commit it.
+build/
+__pycache__/

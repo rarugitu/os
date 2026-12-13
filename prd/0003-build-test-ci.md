@@ -29,7 +29,7 @@ and the size budget on every PR.
 
 | ID | Pri | Requirement |
 |----|-----|-------------|
-| BLD-1 | P0 | Default toolchain: `clang` with `--target=aarch64-none-elf` and `ld.lld`. `make CROSS=aarch64-none-elf-` switches to GCC/binutils. |
+| BLD-1 | P0 | Default toolchain: `clang` with `--target=aarch64-none-elf` and `ld.lld`. `make TOOLCHAIN=gnu` switches to GCC/binutils, with the tool prefix in `CROSS` (default `aarch64-none-elf-`; `CROSS=aarch64-linux-gnu-` on Ubuntu, `CROSS=` on an ARM64 Linux host). |
 | BLD-2 | P0 | Required tools are documented in `README.md`, with install commands for Homebrew (`llvm lld qemu`) and Debian/Ubuntu (`clang lld qemu-system-arm`). |
 | BLD-3 | P0 | Builds with `-Werror` and produce no warnings on both toolchains. |
 | BLD-4 | P1 | Builds are reproducible: no timestamps in the image. The version string comes from `git describe --always --dirty`. |
@@ -54,7 +54,7 @@ and the size budget on every PR.
 
 ```
 qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
-  -nographic -no-reboot -kernel build/qemu-virt/kernel.elf
+  -nic none -nographic -no-reboot -kernel build/qemu-virt/kernel.elf
 ```
 
 ### Automated tests
@@ -93,6 +93,9 @@ qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 1 -m 128M \
 - QEMU `-nographic` connects the guest UART to stdio. Disable the monitor (`-monitor none`) or keep it multiplexed. The test runner must not send `Ctrl-A`.
 - QEMU may buffer output, so the runner reads without blocking and matches against the accumulated buffer, not line by line.
 - `-no-reboot` turns a guest reset into a QEMU exit, so `reboot` can be tested too.
+- `-nic none` removes QEMU's default network card, which needs a firmware file (`efi-virtio.rom`) that minimal installs don't have. Grazie has no network driver anyway.
+- Tests use `-display none -serial stdio -monitor none` instead of `-nographic`, so the runner talks straight to the serial port with no `Ctrl-A` escape handling.
+- Case-file format (see `tests/README.md`): `< REGEX` waits for output, `> TEXT` types a line, `~ TEXT` sends raw bytes with escapes, `= N` expects QEMU to exit with status N.
 
 ## Decisions
 
@@ -111,3 +114,4 @@ None at the moment.
 - 2026-12-13: Added M3 isolation and system-call tests, per-milestone budgets and a user/kernel link-separation check.
 - 2026-12-13: Decided D1–D2 (stdlib runner, distro QEMU). Added CI-5.
 - 2026-12-13: `make loc` now counts code lines only. Added `make lint` for the 0006 conventions.
+- 2026-12-13: Implemented with M1. The GCC switch is `TOOLCHAIN=gnu` plus `CROSS`. Added `-nic none` and the test-mode QEMU flags. Each toolchain and test variant builds into its own `build/` directory.

@@ -1,0 +1,39 @@
+/*
+ * qemu-virt.h — addresses and constants for QEMU's "virt" machine
+ *
+ * "virt" is a made-up machine that QEMU provides for running ARM operating
+ * systems. It isn't a real board, which makes it simple and well
+ * documented. These numbers come from QEMU's source (hw/arm/virt.c) and
+ * from the device tree QEMU generates (try: qemu-system-aarch64 -M virt,
+ * dumpdtb=virt.dtb, then dtc -I dtb virt.dtb).
+ *
+ * Only this file and board/rpi4.h may contain raw hardware addresses
+ * (PRD 0006 COM-4).
+ *
+ * Memory map (the parts Grazie uses):
+ *
+ *   0x0000_0000  flash memory (unused)
+ *   0x0900_0000  PL011 UART: the serial console
+ *   0x4000_0000  start of RAM (128 MiB with -m 128M)
+ *   0x4008_0000  Grazie's kernel image is loaded here (see linker.ld)
+ *   0x4800_0000  end of RAM: nothing is here, so accessing it faults
+ */
+#ifndef BOARD_QEMU_VIRT_H
+#define BOARD_QEMU_VIRT_H
+
+/* PL011 UART registers start here. */
+#define BOARD_UART_BASE 0x09000000UL
+
+/* The UART's input clock in Hz (QEMU's "apb-pclk" is 24 MHz). Used to work
+ * out the baud-rate divisor; QEMU ignores the baud rate anyway. */
+#define BOARD_UART_CLOCK 24000000UL
+
+/* RAM: where it starts and how big it is. */
+#define BOARD_RAM_BASE 0x40000000UL
+#define BOARD_RAM_SIZE 0x08000000UL /* 128 MiB */
+
+/* An address with no RAM or device behind it, used by the data-abort test
+ * (KERNEL_TEST=abort): the first byte after the end of RAM. */
+#define BOARD_UNMAPPED_ADDRESS 0x48000000UL
+
+#endif /* BOARD_QEMU_VIRT_H */

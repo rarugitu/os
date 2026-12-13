@@ -1,0 +1,9 @@
+# .clang-format — how Grazie's C code is laid out (PRD 0006, STY-1). Run `clang-format -i FILE.c` to apply it.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+PointerAlignment: Right
+AllowShortFunctionsOnASingleLine: Empty
+BreakBeforeBraces: Linux
+AlignConsecutiveMacros: true
+SortIncludes: false

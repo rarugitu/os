@@ -1,0 +1,133 @@
+# ci.yml — Grazie's continuous integration (CI) on GitHub Actions (PRD 0003, CI-1 to CI-5)
+#
+# Every time someone pushes a commit or opens a pull request, GitHub starts a
+# fresh Ubuntu virtual machine, installs the tools, and runs the same `make`
+# targets you can run on your own computer: build, lint, size, loc and test.
+# If any of them fails, the commit gets a red cross instead of a green tick.
+#
+# The job runs twice in parallel (a "matrix"): once with the LLVM toolchain
+# (clang + ld.lld, the default) and once with the GNU toolchain (gcc +
+# binutils), so the code keeps building with both (CI-2). A final job named
+# "ci" sums them up into the single check that `main` requires.
+#
+# GitHub only looks for workflows in .github/workflows/, which is why this
+# file is allowed to be nested deeper than the usual one-level rule (LAY-1).
+
+name: CI
+
+# When to run: on a push to any branch, and on every pull request.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+# Run every `run:` step with bash in "pipefail" mode, so a failing command on
+# the left of a `|` pipe still fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-test:
+    name: build-test (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    # A safety net: CI should take about 2 minutes (CI-4), so 10 means "stuck".
+    timeout-minutes: 10
+
+    strategy:
+      # Let the other toolchain finish even if one fails: it helps to know
+      # whether a problem is toolchain-specific.
+      fail-fast: false
+      matrix:
+        toolchain: [llvm, gnu]
+        # `include` adds extra settings to the matching toolchain entry.
+        include:
+          - toolchain: llvm
+            make_args: ""  # the Makefile's defaults already mean LLVM
+            extra_packages: ""
+          - toolchain: gnu
+            make_args: "TOOLCHAIN=gnu CROSS=aarch64-linux-gnu-"
+            extra_packages: "gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu"
+
+    steps:
+      # Get the code. fetch-depth 0 downloads the full history and tags, so
+      # `git describe` can produce a meaningful version string (BLD-4).
+      - name: Check out the repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Install the compilers, QEMU and make from Ubuntu's own packages.
+      # --no-install-recommends skips optional extras, which saves time.
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm qemu-system-arm make python3 ${{ matrix.extra_packages }}
+
+      # Log the exact QEMU version, so if a test suddenly breaks we can see
+      # whether a QEMU upgrade on the runner is to blame (CI-5).
+      - name: Show QEMU version
+        run: qemu-system-aarch64 --version
+
+      - name: Build (make)
+        run: make ${{ matrix.make_args }}
+
+      # Header comments, no magic numbers, shallow directories (PRD 0006).
+      - name: Lint (make lint)
+        run: make ${{ matrix.make_args }} lint
+
+      # Is the kernel image within the milestone's size budget? We also copy
+      # the report into the job summary page, even if the check fails, so
+      # the numbers are easy to find (CI-3).
+      - name: Size budget (make size)
+        run: |
+          set +e                       # don't stop at the first error: we want the summary either way
+          make ${{ matrix.make_args }} size > "$RUNNER_TEMP/size.txt" 2>&1
+          status=$?                    # remember whether `make size` passed
+          cat "$RUNNER_TEMP/size.txt"  # show the report in the log too
+          {
+            echo "### Kernel size (${{ matrix.toolchain }})"
+            echo '```'
+            cat "$RUNNER_TEMP/size.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      # Is the code within the milestone's line budget? Comments are free.
+      - name: Line budget (make loc)
+        run: make ${{ matrix.make_args }} loc
+
+      # Boot the kernel in QEMU and drive the shell from tests/*.txt.
+      - name: Boot and shell tests (make test)
+        run: make ${{ matrix.make_args }} test
+
+      # Keep the built kernel so anyone can download and run it (CI-3).
+      # One copy is enough, so only the LLVM job uploads it.
+      - name: Upload kernel
+        if: matrix.toolchain == 'llvm'
+        uses: actions/upload-artifact@v6
+        with:
+          name: grazie-kernel
+          path: |
+            build/qemu-virt/kernel.elf
+            build/qemu-virt/kernel.bin
+          if-no-files-found: error
+
+  # One summary check called "ci", which the branch rules for `main` require.
+  # The matrix above produces one check per toolchain ("build-test (llvm)",
+  # "build-test (gnu)"). This job waits for all of them and passes only if
+  # every one passed, so the branch rule doesn't need updating when the
+  # matrix changes.
+  ci:
+    name: ci
+    needs: build-test
+    # Run even when build-test failed: a skipped job would count as "passed"
+    # for the branch rule, letting a broken PR merge.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All builds and tests passed
+        run: |
+          echo "build-test result: ${{ needs.build-test.result }}"
+          test "${{ needs.build-test.result }}" = success

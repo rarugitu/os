@@ -8,8 +8,8 @@ console, and runs a small interactive shell. Along the way it shows the core ide
 of an operating system, from the first instruction after power-on to a protected
 user-mode program that makes system calls, in a codebase you can read in one sitting.
 
-> **Status:** design phase. The requirements are written (see [`prd/`](prd/)); the code
-> hasn't been started yet. Milestone M1 comes first.
+> **Status:** milestone **M1 (Hello)** is done: Grazie boots on QEMU, prints a banner
+> over the serial console, reports crashes clearly and powers off. Next up: the shell (M2).
 
 ## Why Grazie?
 
@@ -79,7 +79,7 @@ and compare it with the next.
 Deliberately **not** included: multitasking, filesystems, networking, graphics, USB,
 multi-core. Each could be a future chapter.
 
-## Repository layout (planned)
+## Repository layout
 
 The folders are deliberately shallow (one level deep), so nothing is hard to find:
 
@@ -96,20 +96,35 @@ docs/      guided tour and diagrams
 prd/       product requirements: the design behind all of the above
 ```
 
-Once code exists, this README will contain a **reading order**: a numbered path
-through the source from `cpu/boot.S` to `user/shell.c`.
+## Reading order
 
-## Building and running (planned)
+New to the code? Read these files in this order. The guided tour in
+[`docs/tour.md`](docs/tour.md) tells the same story in prose.
+
+1. [`linker.ld`](linker.ld): where everything goes in memory
+2. [`cpu/boot.S`](cpu/boot.S): the first instructions after power-on
+3. [`kernel/main.c`](kernel/main.c): `kmain()`, the first C function
+4. [`board/board.h`](board/board.h) and [`board/qemu-virt.c`](board/qemu-virt.c): what differs per machine
+5. [`drivers/uart.c`](drivers/uart.c): the serial port
+6. [`kernel/console.c`](kernel/console.c) and [`lib/printf.c`](lib/printf.c): printing
+7. [`cpu/vectors.S`](cpu/vectors.S) and [`cpu/exceptions.c`](cpu/exceptions.c): what happens when things go wrong
+8. [`Makefile`](Makefile): how it's all built and tested
+
+## Building and running
 
 ```sh
 # macOS:          brew install llvm lld qemu
-# Debian/Ubuntu:  sudo apt install clang lld qemu-system-arm make python3
+# Debian/Ubuntu:  sudo apt install clang lld llvm qemu-system-arm make python3
 
-make run      # build and boot in QEMU (quit with Ctrl-A x)
+make run      # build and boot in QEMU (quit with Ctrl-A, then x)
 make test     # boot headless and run the automated tests
 make size     # check the image against the size budget
+make loc      # count code lines against the line budget
+make lint     # check the code conventions (header comments, no magic numbers, ...)
 make gdb      # boot paused, ready for a debugger
 ```
+
+Want to see a crash report? `make run KERNEL_TEST=brk` or `make run KERNEL_TEST=abort`.
 
 ## Design documents
 

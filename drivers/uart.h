@@ -1,0 +1,23 @@
+/*
+ * uart.h — the serial console driver's interface
+ *
+ * Grazie talks to you through one serial port (a UART). These functions
+ * send and receive single bytes; kernel/console.c builds kprintf() on top.
+ * The implementation is in drivers/uart.c.
+ */
+#ifndef DRIVERS_UART_H
+#define DRIVERS_UART_H
+
+/* Set up the UART: 115200 baud, 8 data bits, no parity, 1 stop bit ("8N1"). */
+void uart_init(void);
+
+/* Send one character. A '\n' is sent as "\r\n" so terminals start a new line properly. */
+void uart_putc(char c);
+
+/* Send a whole C string. */
+void uart_puts(const char *s);
+
+/* Wait until a byte arrives, then return it (0..255). */
+int uart_getc(void);
+
+#endif /* DRIVERS_UART_H */
